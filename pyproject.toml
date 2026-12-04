@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "asago-report-generator"
+version = "0.1.0"
+description = "Turns an Asago run directory into a Markdown report and an offline single-file HTML report."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+asago-report = "asago_report_generator.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/asago_report_generator"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+ignore = ["UP031"]
+
+[tool.ruff.lint.per-file-ignores]
+# the HTML renderer carries long inline CSS and JS strings
+"src/asago_report_generator/html_renderer.py" = ["E501"]
