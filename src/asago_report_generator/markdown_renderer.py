@@ -93,8 +93,8 @@ def render_markdown(model):
             [
                 "Authoring",
                 "%d of %d accepted" % (au["accepted"], au["total"]),
-                "%d blocked, %d unresolved, %d failed"
-                % (au["blocked"], au["unresolved"], au["failed"]),
+                "%d blocked, %d unresolved, %d failed, %d skipped"
+                % (au["blocked"], au["unresolved"], au["failed"], au["skipped"]),
             ],
             [
                 "Export",
@@ -182,6 +182,7 @@ def render_markdown(model):
                 "Not executed",
                 "Capability gap",
                 "Dropped",
+                "Analytical only",
                 "Deferred",
                 "Not published",
                 "Scenarios",
@@ -194,6 +195,7 @@ def render_markdown(model):
                     r.get("not_executed", 0),
                     r["capability_gap"],
                     r["authoring_dropped"],
+                    r["analytical_only"],
                     r["deferred"],
                     r["not_published"],
                     ", ".join(r["scenario_ids"]),
@@ -209,7 +211,13 @@ def render_markdown(model):
         s
         for s in model["scenarios"]
         if s["disposition"]
-        in ("capability_gap", "authoring_dropped", "not_executed", "export_error")
+        in (
+            "capability_gap",
+            "authoring_dropped",
+            "analytical_only",
+            "not_executed",
+            "export_error",
+        )
     ]
     if gaps:
         L += _table(
@@ -224,6 +232,8 @@ def render_markdown(model):
                     if s["disposition"] == "not_executed"
                     else s["export_gap"] or "export failed"
                     if s["disposition"] == "export_error"
+                    else "skipped at authoring: analytical only"
+                    if s["disposition"] == "analytical_only"
                     else "%s: %s" % (s["authoring_status"], s["authoring_reason"]),
                 ]
                 for s in gaps

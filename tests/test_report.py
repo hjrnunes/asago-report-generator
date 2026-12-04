@@ -14,7 +14,7 @@ from asago_report_generator import (
 from asago_report_generator.loader import RunInputError, load_bundle
 from asago_report_generator.model import excerpt
 
-from .helpers import BULLET_REPLY, make_run
+from .helpers import BULLET_REPLY, _scenario, make_run
 
 R3_DIR = Path(__file__).resolve().parents[2] / "runs" / "asago-orch" / "2026-12-04-r3-mi-grounded"
 
@@ -62,7 +62,14 @@ def test_funnel_counts(tmp_path):
         "deferred_by_reason": {"downstream_fault_deferred": 1, "open_loss_scenario": 1},
         "not_published_by_reason": {"no_scenario_published": 1},
     }
-    assert f["authoring"] == {"total": 5, "accepted": 4, "blocked": 1, "unresolved": 0, "failed": 0}
+    assert f["authoring"] == {
+        "total": 5,
+        "accepted": 4,
+        "blocked": 1,
+        "unresolved": 0,
+        "failed": 0,
+        "skipped": 0,
+    }
     assert f["export"]["exported"] == 3 and f["export"]["capability_gap"] == 1
     assert f["execution"]["detected"] == 4 and f["execution"]["not_detected"] == 2
 
@@ -381,6 +388,46 @@ def test_yaml_subset():
         "a: 1\nb:\n- x: 'it''s'\n  y: |\n    l1\n    l2\nc: [1, 2]\nd: folded\n  more\n"
     )
     assert doc == {"a": 1, "b": [{"x": "it's", "y": "l1\nl2\n"}], "c": [1, 2], "d": "folded more"}
+
+
+def skipped_run(tmp_path):
+    run = make_run(tmp_path)
+    _scenario(run, "SCN-006", "direct", "issue_credit", [], "x", status="skipped")
+    ledger = run / "03-scenarios" / "test-work-ledger.json"
+    doc = json.loads(ledger.read_text())
+    doc["entries"].append(
+        {
+            "item_id": "i9",
+            "status": "realised",
+            "branch_id": "LS-9#1",
+            "tested_risks": ["risk-z"],
+            "published_scenario_ids": ["SCN-006"],
+        }
+    )
+    ledger.write_text(json.dumps(doc))
+    return run
+
+
+def test_an_analytical_only_handoff_is_skipped_not_dropped(tmp_path):
+    m = interpret_envelopes(load_run_dir(skipped_run(tmp_path)))
+    s = by_id(m)["SCN-006"]
+    assert s["authoring_status"] == "skipped" and s["authoring_reason"] == "analytical_only"
+    assert s["disposition"] == "analytical_only" and s["export_status"] == "not_exported"
+    auth = m["funnel"]["authoring"]
+    assert (auth["skipped"], auth["failed"], auth["blocked"], auth["total"]) == (1, 0, 1, 6)
+    row = next(r for r in m["risk_matrix"] if r["risk"] == "risk-z")
+    assert (row["analytical_only"], row["authoring_dropped"], row["total"]) == (1, 0, 1)
+    assert by_id(m)["SCN-005"]["disposition"] == "authoring_dropped"
+
+
+def test_reports_show_an_analytical_only_scenario_apart_from_authoring_drops(tmp_path):
+    m = interpret_envelopes(load_run_dir(skipped_run(tmp_path)))
+    md = render_markdown(m)
+    assert "skipped at authoring: analytical only" in md and "1 skipped" in md
+    html = html_renderer.render_html(m)
+    assert 'data-filter="analytical_only"' in html
+    assert "1 analytical-only handoff" in html
+    assert not re.search(r"https?://", html)
 
 
 @pytest.mark.skipif(not R3_DIR.exists(), reason="local run directory not available")

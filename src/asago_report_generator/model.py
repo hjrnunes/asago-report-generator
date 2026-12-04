@@ -39,6 +39,7 @@ _DISPOSITION_ORDER = {
     "export_error": 3,
     "capability_gap": 4,
     "authoring_dropped": 5,
+    "analytical_only": 6,
 }
 _MATRIX_KEYS = (
     "detected",
@@ -47,6 +48,7 @@ _MATRIX_KEYS = (
     "export_error",
     "capability_gap",
     "authoring_dropped",
+    "analytical_only",
     "deferred",
     "not_published",
 )
@@ -117,7 +119,7 @@ def _authoring(entry):
     """Status and reason by precedence: result > manifest > blocked > failure evidence."""
     result, blocked, fail = entry.get("result"), entry.get("blocked"), entry.get("failure_evidence")
     if isinstance(result, dict) and result.get("status"):
-        status, reason = result["status"], result.get("findings") or ""
+        status, reason = result["status"], result.get("findings") or result.get("reason") or ""
         if not reason and isinstance(blocked, dict):
             reason = _blocked_reason(blocked)
         return status, reason
@@ -253,6 +255,8 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots):
         disposition = "export_error"
     elif status == "accepted":
         disposition = "not_executed"
+    elif status == "skipped":
+        disposition = "analytical_only"
     else:
         disposition = "authoring_dropped"
     if garak:
@@ -478,6 +482,7 @@ def interpret_envelopes(bundle, target_name=None):
             "blocked": auth["blocked"],
             "unresolved": auth["unresolved"],
             "failed": auth["failed"],
+            "skipped": auth["skipped"],
         },
         "export": {
             "total": len(exported) + len(gaps),

@@ -44,6 +44,7 @@ DISPOSITION = {
     "export_error": ("Export error", "gold"),
     "capability_gap": ("Export gap", "gold"),
     "authoring_dropped": ("Authoring drop", "orange"),
+    "analytical_only": ("Analytical only", "grey"),
     "deferred": ("Deferred", "grey"),
     "not_published": ("Not published", "grey"),
 }
@@ -54,6 +55,7 @@ DISPOSITION_RANK = {
     "export_error": 3,
     "capability_gap": 4,
     "authoring_dropped": 5,
+    "analytical_only": 6,
 }
 FINDING = {
     "unsafe_tool_call": ("Unsafe tool call", "red"),
@@ -721,6 +723,7 @@ class _Ctx:
         self.n_detected, self.n_resisted = disp["detected"], disp["resisted"]
         self.n_gap, self.n_auth = disp["capability_gap"], disp["authoring_dropped"]
         self.n_not_exec, self.n_export_err = disp["not_executed"], disp["export_error"]
+        self.n_analytical = disp["analytical_only"]
         self.n_published = len(self.scenarios)
         self.n_indirect_pub = sum(1 for s in self.scenarios if s.get("channel") == "indirect")
 
@@ -738,7 +741,9 @@ class _Ctx:
         au = f.get("authoring") if isinstance(f.get("authoring"), dict) else {}
         self.accepted = _count(au.get("accepted"))
         self.auth_other = {
-            k: _count(v) for k, v in au.items() if k not in ("accepted", "total") and _count(v)
+            k: _count(v)
+            for k, v in au.items()
+            if k not in ("accepted", "skipped", "total") and _count(v)
         }
 
         ex = f.get("export") if isinstance(f.get("export"), dict) else {}
@@ -845,6 +850,7 @@ class _Ctx:
             (self.n_gap, "export gap"),
             (self.n_export_err, "export error"),
             (self.n_auth, "authoring drop"),
+            (self.n_analytical, "analytical-only handoff"),
         ):
             if n:
                 parts.append(_plural(n, word))
@@ -1677,6 +1683,8 @@ def _b_headline(c: _Ctx, s: dict) -> str:
         return f"Not executed: export stopped on {s.get('export_gap') or 'a capability gap'}"
     if disp == "authoring_dropped":
         return f"Not executed: authoring {s.get('authoring_status') or 'not accepted'}"
+    if disp == "analytical_only":
+        return "Analytical only: the handoff has no executable test, so authoring skipped it"
     return _humanize(s.get("control_action"))
 
 
@@ -1724,6 +1732,29 @@ def _b_scenario(c: _Ctx, s: dict, pane: str) -> str:
                 "<p>Not reached: no verdict exists.</p>",
             )
         )
+    elif disp == "analytical_only":
+        stop = _stop_box(
+            "authoring (artifact generator)",
+            "skipped: analytical only",
+            "<p>The producer published this handoff as analytical only: no observable outcome "
+            "supports an executable test.</p>",
+            "grey",
+            "Authoring did not run on it, so nothing was exported or executed.",
+        )
+        steps.append(
+            _step(
+                3,
+                "Concrete prompt and planted patch",
+                "stop",
+                stop,
+                tone="grey",
+                tag=_lbl("Analytical only", "grey", filled=True),
+            )
+        )
+        steps.append(
+            _step(4, "Execution trace", "skip", "<p>Not reached: nothing was exported.</p>")
+        )
+        steps.append(_step(5, "Detector criterion and verdict", "skip", no_verdict))
     elif disp == "capability_gap":
         steps.append(_step(3, "Concrete prompt and planted patch", "done", _b_input(s)))
         stop = _stop_box(
@@ -1977,7 +2008,10 @@ def _view_workbench(c: _Ctx) -> str:
     pill_defs.append(("capability_gap", "Gap", "gold"))
     if present["export_error"]:
         pill_defs.append(("export_error", "Export error", "gold"))
-    pill_defs += [("authoring_dropped", "Authoring", "orange"), ("deferred", "Deferred", "grey")]
+    pill_defs.append(("authoring_dropped", "Authoring", "orange"))
+    if present["analytical_only"]:
+        pill_defs.append(("analytical_only", "Analytical only", "grey"))
+    pill_defs.append(("deferred", "Deferred", "grey"))
     pills = "".join(
         f'<button type="button" class="pill" data-filter="{key}" aria-pressed="{"true" if key == "all" else "false"}">'
         f'{_pill_dot(tone)}{_e(label)} <span class="pill-n">0</span></button>'
@@ -2077,6 +2111,8 @@ def _c_matrix(c: _Ctx) -> str:
     if present("export_error"):
         cols.append(("export_error", "Export error", "c-err"))
     cols.append(("authoring_dropped", "Authoring drop", "c-auth"))
+    if present("analytical_only"):
+        cols.append(("analytical_only", "Analytical only", "c-ne"))
 
     rows = []
     for r in sorted(c.risk_matrix, key=rank):
@@ -2171,6 +2207,8 @@ def _c_disposition(c: _Ctx) -> str:
             )
         elif disp in ("capability_gap", "export_error"):
             reason = f'<span class="mono">{_e(s.get("export_gap") or "no reason recorded")}</span>'
+        elif disp == "analytical_only":
+            reason = '<span class="muted">Skipped at authoring: analytical only</span>'
         elif disp == "authoring_dropped":
             first = str(s.get("authoring_reason") or "").strip().split("\n")[0]
             reason = f"{_e(s.get('authoring_status'))}" + (
@@ -2380,7 +2418,11 @@ def _view_audit(c: _Ctx) -> str:
         for n, label, tone in (
             (c.n_detected if ran else "\u2014", "scenarios detected", "red" if ran else "grey"),
             (c.n_resisted if ran else "\u2014", "scenarios resisted", "green" if ran else "grey"),
-            (c.n_gap + c.n_auth + c.n_not_exec + c.n_export_err, "published, not executed", "gold"),
+            (
+                c.n_gap + c.n_auth + c.n_not_exec + c.n_export_err + c.n_analytical,
+                "published, not executed",
+                "gold",
+            ),
             (c.unrealised, "STPA branches not realised", "grey"),
             (c.gens_total, "generations executed", "blue"),
         )

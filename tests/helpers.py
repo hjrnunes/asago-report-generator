@@ -91,6 +91,16 @@ def _scenario(
             _w(pk / sid / "seed.json", seed)
     elif status == "blocked":
         _w(pk / (sid + ".blocked.json"), {"reason": "plan needs a fixture the target lacks"})
+    elif status == "skipped":
+        _w(
+            pk / (sid + ".result.json"),
+            {
+                "status": "skipped",
+                "reason": "analytical_only",
+                "package": None,
+                "review_status": None,
+            },
+        )
     if status == "accepted" and export:
         _w(run / "05-garak-scenarios" / (sid + ".yaml"), _garak(prompt, success, injection))
     if gap:
