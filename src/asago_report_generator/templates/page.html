@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{CSP}}">
+<meta name="color-scheme" content="light">
+<meta name="generator" content="asago-report-generator">
+<title>{{TITLE}}</title>
+<style>{{TOKENS_CSS}}{{REPORT_CSS}}</style>
+</head>
+<body data-view="{{DEFAULT_VIEW}}">
+<a class="skip" href="#main">Skip to report</a>
+<main id="main">
+{{VIEW_BRIEF}}
+{{VIEW_WORKBENCH}}
+{{VIEW_AUDIT}}
+</main>
+{{SWITCHER}}
+<script id="report-model" type="application/json">{{MODEL_JSON}}</script>
+<script>{{REPORT_JS}}</script>
+</body>
+</html>

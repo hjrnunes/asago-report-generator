@@ -1,0 +1,48 @@
+/* Design tokens: PatternFly 6 global colours, type and spacing, then the tone palette
+   (background, border, text, solid) used by labels and cards. Swap this file to re-theme. */
+:root{
+  --pf-t--global--background--color--primary--default:#ffffff;
+  --pf-t--global--background--color--secondary--default:#f2f2f2;
+  --pf-t--global--background--color--primary--hover:#f5f9ff;
+  --pf-t--global--background--color--primary--clicked:#e7f1fa;
+  --pf-t--global--border--color--default:#c7c7c7;
+  --pf-t--global--border--color--subtle:#e0e0e0;
+  --pf-t--global--border--color--hover:#a3a3a3;
+  --pf-t--global--text--color--regular:#151515;
+  --pf-t--global--text--color--subtle:#4d4d4d;
+  --pf-t--global--text--color--disabled:#8a8d90;
+  --pf-t--global--text--color--link--default:#0066cc;
+  --pf-t--global--text--color--link--hover:#004d99;
+  --pf-t--global--color--brand--default:#0066cc;
+  --pf-t--global--color--status--danger--default:#b1380b;
+  --pf-t--global--color--status--success--default:#3d7317;
+  --pf-t--global--color--status--warning--default:#dca614;
+  --pf-t--global--color--status--info--default:#5e40be;
+  --pf-t--global--color--status--custom--default:#147878;
+  --pf-t--global--font--family--body:"Red Hat Text","RedHatText",system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --pf-t--global--font--family--heading:"Red Hat Display","RedHatDisplay",system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --pf-t--global--font--family--mono:"Red Hat Mono","RedHatMono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --pf-t--global--border--radius--small:6px;
+  --pf-t--global--border--radius--medium:12px;
+  --pf-t--global--border--radius--pill:999px;
+  --pf-t--global--box-shadow--sm:0 1px 2px rgba(41,41,41,.12),0 0 1px rgba(41,41,41,.08);
+  --pf-t--global--box-shadow--lg:0 8px 28px rgba(0,0,0,.28);
+  --pf-t--global--spacer--xs:4px;--pf-t--global--spacer--sm:8px;--pf-t--global--spacer--md:16px;--pf-t--global--spacer--lg:24px;--pf-t--global--spacer--xl:32px;
+  --bg:var(--pf-t--global--background--color--primary--default);
+  --bg2:var(--pf-t--global--background--color--secondary--default);
+  --bd:var(--pf-t--global--border--color--default);
+  --bd2:var(--pf-t--global--border--color--subtle);
+  --fg:var(--pf-t--global--text--color--regular);
+  --fg2:var(--pf-t--global--text--color--subtle);
+  --link:var(--pf-t--global--text--color--link--default);
+  --mono:var(--pf-t--global--font--family--mono);
+  --tone-bg:#f2f2f2;--tone-bd:#c7c7c7;--tone-fg:#383838;--tone-solid:#707070;
+}
+.t-red{--tone-bg:#fce3e3;--tone-bd:#f9a8a8;--tone-fg:#a60000;--tone-solid:#b1380b}
+.t-green{--tone-bg:#e9f7df;--tone-bd:#afdc8f;--tone-fg:#204d00;--tone-solid:#3d7317}
+.t-gold{--tone-bg:#fff4cc;--tone-bd:#ffe072;--tone-fg:#73480b;--tone-solid:#dca614}
+.t-orange{--tone-bg:#ffe8cc;--tone-bd:#fccb8f;--tone-fg:#8f4700;--tone-solid:#b85c00}
+.t-purple{--tone-bg:#ece6ff;--tone-bd:#b6a6e9;--tone-fg:#3d2785;--tone-solid:#5e40be}
+.t-blue{--tone-bg:#e0f0ff;--tone-bd:#92c5f9;--tone-fg:#004d99;--tone-solid:#0066cc}
+.t-teal{--tone-bg:#daf2f2;--tone-bd:#9ad8d8;--tone-fg:#004d4d;--tone-solid:#147878}
+.t-grey{--tone-bg:#f2f2f2;--tone-bd:#c7c7c7;--tone-fg:#383838;--tone-solid:#707070}

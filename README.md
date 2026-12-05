@@ -15,6 +15,7 @@ Options:
 
 - `--run-dir DIR` reads an orch run directory. `--bundle FILE` reads a bundle written earlier. Give exactly one.
 - `--out-dir DIR` is where the files go. The tool creates it if needed.
+- `--template-dir DIR` replaces any of the bundled HTML templates with files from `DIR` (see [Templates](#templates)).
 - `--target-name NAME` overrides the target label. Without it the label comes from `RUN.yaml` (`report.target_name` or `target_name`), then from the target id in the run's target profile (title-cased), then from the run id.
 
 The tool writes four files and prints their paths:
@@ -51,6 +52,21 @@ Every stage directory is optional. A run that stopped early (the summary carries
 ## HTML report
 
 `report.html` is one file with inline CSS and JavaScript. It styles itself after PatternFly 6, needs no network and carries a Content-Security-Policy that blocks every request. It has three views: `Brief` (findings first), `Workbench` (trace each scenario from risk to evidence) and `Audit` (print-ready matrix and evidence). Print styles are included. The views are also reachable by the short names `A`, `B` and `C`.
+
+### Templates
+
+The Python view builders in `views/` decide what the report shows. How it looks lives in four template files under `src/asago_report_generator/templates/`. They are inlined at render time, so the output stays one offline file:
+
+| File | Content |
+| --- | --- |
+| `tokens.css` | Theme tokens: PatternFly 6 global colours, type and spacing, and the tone palette for labels and cards. |
+| `report.css` | Layout and component styles, including print rules. |
+| `report.js` | View switching (`?variant=`, arrow keys), workbench filters and selection, disclosures. |
+| `page.html` | The document shell, with `{{SLOT}}` markers for the pieces above and the rendered views. |
+
+`--template-dir DIR` (or `render_html(model, template_dir=DIR)`) replaces any of these files with the one of the same name in `DIR`. Files that `DIR` does not hold fall back to the bundled ones, so a theme can ship just `tokens.css`. Templates only change the HTML: `report.md`, `report-model.json` and `bundle.json` stay the same.
+
+`page.html` may use these slots: `{{TITLE}}`, `{{CSP}}`, `{{DEFAULT_VIEW}}`, `{{TOKENS_CSS}}`, `{{REPORT_CSS}}`, `{{VIEW_BRIEF}}`, `{{VIEW_WORKBENCH}}`, `{{VIEW_AUDIT}}`, `{{SWITCHER}}`, `{{MODEL_JSON}}` and `{{REPORT_JS}}`. The tool rejects a template set (exit code 2) when the directory does not exist, when any file holds an `http://` or `https://` URL, when `page.html` drops `{{CSP}}` or uses an unknown slot, when a CSS file holds `</style` or the script holds `</script`, or when `{{REPORT_JS}}` is not written exactly as `<script>{{REPORT_JS}}</script>`. The policy hash covers that exact text.
 
 ## Why a small YAML reader
 
