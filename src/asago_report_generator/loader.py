@@ -22,10 +22,28 @@ _RUN_MARKERS = (
     "summary.json",
     "run.json",
     "RUN.yaml",
+    "01-risks",
+    "02-analysis",
     "03-scenarios",
     "04-packages",
     "05-garak-scenarios",
     "06-garak-reports",
+)
+_RETRIEVAL_STATS = (
+    "total_chunks",
+    "total_candidates_retrieved",
+    "auto_accepted",
+    "llm_judged",
+    "grounding_filtered",
+)
+_STPA_RUN_KEYS = (
+    "status",
+    "adequacy",
+    "budget_exhausted",
+    "requests",
+    "questions",
+    "input_tokens",
+    "output_tokens",
 )
 
 
@@ -192,6 +210,209 @@ def _tool_inventory(run_dir):
     }
 
 
+def _recs(container, key):
+    items = container.get(key) if isinstance(container, dict) else None
+    return [r for r in items if isinstance(r, dict)] if isinstance(items, list) else []
+
+
+def _strs(value):
+    return [str(v) for v in value if isinstance(v, (str, int))] if isinstance(value, list) else []
+
+
+def _pick(rec, keys):
+    return {k: rec.get(k) for k in keys}
+
+
+def _load_policy_risks(run_dir):
+    """Slim projection of ``01-risks/risks.json``: risk identities, never chunks or LLM calls."""
+    data = _json(os.path.join(run_dir, "01-risks", "risks.json"))
+    if not isinstance(data, dict):
+        return None
+    meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    stats = data.get("retrieval_stats") if isinstance(data.get("retrieval_stats"), dict) else {}
+    docs = [
+        d.get("path") or d.get("name") if isinstance(d, dict) else d
+        for d in data.get("source_documents") or []
+    ]
+    version = data.get("version")
+    return {
+        "component": "asago-policy-mapper",
+        "schema_version": "risk-extraction-v%s-summary" % version
+        if version
+        else "risk-extraction-summary",
+        "payload": {
+            "version": version,
+            "source_documents": [os.path.basename(str(d).rstrip("/")) for d in docs if d],
+            "model": data.get("model") or meta.get("model"),
+            "retrieval_stats": {k: stats[k] for k in _RETRIEVAL_STATS if k in stats},
+            "risks": [
+                _pick(r, ("risk_id", "risk_name", "taxonomy"))
+                for r in _recs(data, "risks")
+                if r.get("risk_id")
+            ],
+        },
+    }
+
+
+def _endpoint(side, value):
+    """A flow end is an entity id, or a placeholder saying the sources do not name one."""
+    if isinstance(value, dict):
+        return {side: None, side + "_note": value.get("missing") or value.get("kind")}
+    return {side: value}
+
+
+def _findings_by_rule(findings):
+    """One row per (rule, severity) with counts and the first message as an example."""
+    rows = {}
+    for f in findings:
+        key = (str(f.get("rule") or ""), str(f.get("severity") or ""))
+        row = rows.setdefault(
+            key,
+            {
+                "rule": key[0],
+                "kind": f.get("kind"),
+                "severity": key[1],
+                "count": 0,
+                "open": 0,
+                "example": f.get("message"),
+            },
+        )
+        row["count"] += 1
+        row["open"] += f.get("status") == "open"
+    return [rows[k] for k in sorted(rows)]
+
+
+def _load_stpa_analysis(run_dir):
+    """Slim projection of ``02-analysis/analysis.json``.
+
+    The heavy working arrays (spans, questions, answers, risk attributions) stay
+    behind; the joins templates would otherwise repeat (observability onto
+    requirements, controller constraints onto UCAs, seeds and causal factors onto
+    loss scenarios) happen here once.
+    """
+    data = _json(os.path.join(run_dir, "02-analysis", "analysis.json"))
+    if not isinstance(data, dict):
+        return None
+    snap = data.get("snapshot") if isinstance(data.get("snapshot"), dict) else {}
+    run = data.get("run") if isinstance(data.get("run"), dict) else {}
+    handoff = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
+    items = {r.get("id"): r.get("label") for r in _recs(snap, "information_items")}
+    obs = {r.get("requirement"): r for r in _recs(snap, "observability")}
+    constraints = {r.get("uca"): r.get("statement") for r in _recs(snap, "controller_constraints")}
+    seed_uca = {r.get("id"): r.get("derived_from_uca") for r in _recs(snap, "seeds")}
+    factor_adv = {r.get("id"): r.get("adversary") for r in _recs(snap, "causal_factors")}
+
+    def uniq(values):
+        return [v for v in dict.fromkeys(values) if v]
+
+    payload = {
+        "schema_version": data.get("schema_version"),
+        "run": _pick(run, _STPA_RUN_KEYS),
+        "handoff": {
+            "status": handoff.get("status"),
+            "counts": {k: len(v) for k, v in handoff.items() if isinstance(v, list)},
+        },
+        "out_of_scope": _strs(data.get("out_of_scope")),
+        "unavailable": _strs(data.get("unavailable")),
+        "claim_conflicts": [
+            {
+                **_pick(r, ("id", "subject", "attribute", "rule")),
+                "claims": [c[0] if isinstance(c, list) and c else c for c in r.get("claims") or []],
+            }
+            for r in _recs(snap, "claim_conflicts")
+        ],
+        "findings_by_rule": _findings_by_rule(_recs(snap, "findings")),
+        "scopes": [
+            _pick(
+                r, ("id", "purpose", "system", "inside", "environment", "exclusions", "properties")
+            )
+            for r in _recs(snap, "scopes")
+        ],
+        "stakeholders": [_pick(r, ("id", "name", "values")) for r in _recs(snap, "stakeholders")],
+        "losses": [_pick(r, ("id", "statement", "from_risks")) for r in _recs(snap, "losses")],
+        "vulnerabilities": [
+            _pick(r, ("id", "system", "condition", "losses", "parent"))
+            for r in _recs(snap, "vulnerabilities")
+        ],
+        "system_constraints": [
+            _pick(r, ("id", "vulnerabilities", "form", "statement"))
+            for r in _recs(snap, "system_constraints")
+        ],
+        "entities": [
+            _pick(r, ("id", "name", "kind", "in_boundary")) for r in _recs(snap, "entities")
+        ],
+        "control_actions": [
+            _pick(r, ("id", "label", "temporality", "issuers", "is_stop_command"))
+            for r in _recs(snap, "control_actions")
+        ],
+        "information_flows": [
+            {
+                "id": r.get("id"),
+                "item_id": r.get("item"),
+                "item_label": items.get(r.get("item")),
+                **_endpoint("source", r.get("source")),
+                **_endpoint("sink", r.get("sink")),
+            }
+            for r in _recs(snap, "information_flows")
+        ],
+        "actors": [_pick(r, ("id", "role", "entity")) for r in _recs(snap, "actors")],
+        "adversary_assumptions": [
+            {
+                **_pick(r, ("id", "actor", "access_basis", "hypothetical", "rationale")),
+                "locus": (r.get("uses") or {}).get("locus")
+                if isinstance(r.get("uses"), dict)
+                else None,
+                "verbs": _strs((r.get("uses") or {}).get("verbs"))
+                if isinstance(r.get("uses"), dict)
+                else [],
+            }
+            for r in _recs(snap, "adversary_assumptions")
+        ],
+        "ucas": [
+            {
+                **_pick(r, ("id", "action", "type", "statement", "vulnerabilities")),
+                "controller_constraint": constraints.get(r.get("id")),
+            }
+            for r in _recs(snap, "ucas")
+        ],
+        "loss_scenarios": [
+            {
+                **_pick(r, ("id", "status", "mode", "vulnerabilities")),
+                "ucas": uniq(seed_uca.get(s) for s in r.get("seeds") or []),
+                "adversaries": uniq(factor_adv.get(f) for f in r.get("requires") or []),
+            }
+            for r in _recs(snap, "loss_scenarios")
+        ],
+        "requirements": [
+            {
+                **_pick(r, ("id", "loss_scenarios", "statement", "direction", "role")),
+                **_pick(
+                    obs.get(r.get("id")) or {}, ("evidence_kind", "observation_role", "completion")
+                ),
+            }
+            for r in _recs(snap, "requirements")
+        ],
+        "risk_dispositions": [
+            _pick(r, ("id", "risk", "status", "losses", "reason"))
+            for r in _recs(snap, "risk_dispositions")
+        ],
+        "risk_summary": [
+            {
+                "risk": r.get("risk"),
+                "tested_by_count": len(r.get("tested_by") or []),
+                "motivated_by_count": len(r.get("motivated_by") or []),
+                "untested": bool(r.get("untested")),
+            }
+            for r in _recs(data, "risk_summary")
+        ],
+    }
+    return {
+        "component": "asago-stpa",
+        "schema_version": "stpa-analysis-v1-summary",
+        "payload": payload,
+    }
+
+
 def display_name(raw):
     """Turn an identifier such as ``acme-support_desk`` into ``Acme Support Desk``."""
     words = re.split(r"[\s_\-./]+", str(raw or ""))
@@ -238,6 +459,17 @@ def load_run_dir(run_dir, generated_at=None):
         "target": target,
         "scenarios": {sid: _load_scenario(path, sid) for sid in _scenario_ids(path)},
     }
+    # Only runs that kept their map/analyse outputs gain the key, so older bundles stay identical.
+    envelopes = {
+        k: v
+        for k, v in (
+            ("policy_risks", _load_policy_risks(path)),
+            ("stpa_analysis", _load_stpa_analysis(path)),
+        )
+        if v is not None
+    }
+    if envelopes:
+        bundle["envelopes"] = envelopes
     return _scrub(bundle)
 
 

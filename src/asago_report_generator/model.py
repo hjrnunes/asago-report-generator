@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+from .analysis_model import interpret_analysis, scenario_lineage
 from .loader import display_name
 
 SCHEMA_VERSION = "asago-report-model-v1"
@@ -506,11 +507,15 @@ def interpret_envelopes(bundle, target_name=None):
             "error_by_reason": by_reason("error"),
         },
     }
+    risk_matrix = _risk_matrix(scenarios, deferred_entries)
+    analysis = interpret_analysis(bundle.get("envelopes"), risk_matrix, scenarios)
+    if analysis is not None and analysis["has_stpa"]:
+        scenarios = [{**s, "stpa": scenario_lineage(s, analysis)} for s in scenarios]
     run = bundle.get("run") or {}
     stopped = run.get("stopped")
     if stopped is None:
         stopped = (run.get("run_json") or {}).get("stopped")
-    return {
+    model = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": bundle.get("generated_at"),
         "run": {
@@ -523,5 +528,9 @@ def interpret_envelopes(bundle, target_name=None):
         "funnel": funnel,
         "scenarios": scenarios,
         "deferred_entries": deferred_entries,
-        "risk_matrix": _risk_matrix(scenarios, deferred_entries),
+        "risk_matrix": risk_matrix,
     }
+    # Bundles without map/analyse output keep the exact model shape they always had.
+    if analysis is not None:
+        model["analysis"] = analysis
+    return model
