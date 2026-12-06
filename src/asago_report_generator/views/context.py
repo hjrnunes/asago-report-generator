@@ -28,6 +28,7 @@ class ReportContext:
             ),
         )
         self.risk_matrix = [r for r in _list(m.get("risk_matrix")) if isinstance(r, dict)]
+        self.analysis = m.get("analysis") if isinstance(m.get("analysis"), dict) else None
 
         disp = Counter(s.get("disposition") for s in self.scenarios)
         self.n_detected, self.n_resisted = disp["detected"], disp["resisted"]

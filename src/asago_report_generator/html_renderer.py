@@ -1,9 +1,10 @@
 """Offline single-file HTML renderer for the ASAGO run report.
 
 ``render_html(model)`` turns an ``asago-report-model-v1`` dict into one
-self-contained HTML document holding three switchable views:
+self-contained HTML document holding four switchable views:
 
 * Brief: findings first, for a short read.
+* Analysis: policy risk funnel, STPA model and the full risk disposition ledger.
 * Workbench: master-detail inspector that traces every scenario and ledger item.
 * Audit: print-ready risk matrix, disposition table and evidence appendix.
 
@@ -34,7 +35,7 @@ from importlib import resources
 from pathlib import Path
 
 from .html_helpers import VIEWS, _e
-from .views import ReportContext, view_audit, view_brief, view_workbench
+from .views import ReportContext, view_analysis, view_audit, view_brief, view_workbench
 
 TEMPLATE_FILES = ("tokens.css", "report.css", "report.js", "page.html")
 PAGE_SLOTS = frozenset(
@@ -45,6 +46,7 @@ PAGE_SLOTS = frozenset(
         "TOKENS_CSS",
         "REPORT_CSS",
         "VIEW_BRIEF",
+        "VIEW_ANALYSIS",
         "VIEW_WORKBENCH",
         "VIEW_AUDIT",
         "SWITCHER",
@@ -153,6 +155,7 @@ def render_html(model: dict, template_dir: str | Path | None = None) -> str:
         "TOKENS_CSS": t["tokens.css"],
         "REPORT_CSS": t["report.css"],
         "VIEW_BRIEF": view_brief(c),
+        "VIEW_ANALYSIS": view_analysis(c),
         "VIEW_WORKBENCH": view_workbench(c),
         "VIEW_AUDIT": view_audit(c),
         "SWITCHER": _switcher(),

@@ -45,6 +45,7 @@ from .evidence import (
     _score,
     _verdict,
 )
+from .stpa import lineage_html
 
 
 def _step(num: int, title: str, state: str, body: str, *, tone: str = "", tag: str = "") -> str:
@@ -96,6 +97,7 @@ def _b_stpa(s: dict) -> str:
         f"<span>Hazards</span><span>{_hazards_html(_list(s.get('hazards')))}</span>"
         f"<span>Losses</span><span>{losses}</span>"
         f"<span>Worst-case threat</span><span>{_e(s.get('worst_case_threat')) or '<span class=muted>none recorded</span>'}</span></div>"
+        f"{lineage_html(s.get('stpa'))}"
         f'<details class="more"><summary>STPA narrative</summary><p class="narrative">{_e(s.get("narrative"))}</p></details>'
     )
 

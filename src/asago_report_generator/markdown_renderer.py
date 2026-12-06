@@ -55,6 +55,110 @@ def _value(v, empty="unknown"):
     return empty if v in (None, "") else v
 
 
+def _analysis_funnel_rows(a):
+    if not a:
+        return []
+    f = a.get("funnel") or {}
+    pr, st = f.get("policy_risks"), f.get("stpa_analysis")
+    rows = []
+    if pr:
+        docs = ", ".join(pr.get("source_documents") or []) or "no source documents recorded"
+        rows.append(["Policy risks mapped", pr.get("mapped_risks", 0), "from " + docs])
+    if st:
+        by = st.get("risk_dispositions_by_status") or {}
+        rows.append(
+            [
+                "STPA analysis",
+                "%d expressed, %d outside boundary"
+                % (by.get("expressed", 0), by.get("outside_boundary", 0)),
+                "%d UCAs, %d loss scenarios, %d requirements; adequacy %s, handoff %s"
+                % (
+                    st.get("ucas", 0),
+                    st.get("loss_scenarios", 0),
+                    st.get("requirements", 0),
+                    _value(st.get("adequacy")),
+                    _value(st.get("handoff_status")),
+                ),
+            ]
+        )
+    return rows
+
+
+def _analysis_section(a):
+    """Concise scope and STPA summary; the full ledger and requirements stay in the HTML."""
+    if not a:
+        return []
+    L = ["", "## System scope and STPA analysis", ""]
+    scopes = a.get("scopes") or []
+    if scopes and scopes[0].get("purpose"):
+        L += [scopes[0]["purpose"], ""]
+    if a.get("out_of_scope"):
+        L += ["**Out of scope:**", ""] + ["- %s" % _cell(x) for x in a["out_of_scope"]] + [""]
+    st = (a.get("funnel") or {}).get("stpa_analysis") or {}
+    if st:
+        L += [
+            "**Status:** adequacy %s, handoff %s, analysis %s."
+            % (
+                _value(st.get("adequacy")),
+                _value(st.get("handoff_status")),
+                _value(st.get("run_status")),
+            ),
+            "",
+        ]
+    gate = a.get("gate") or {}
+    if gate.get("reasons"):
+        head = "refused this run" if gate.get("refused") else "closed with open issues"
+        L += ["> **The STPA analysis gate %s:** %s." % (head, "; ".join(gate["reasons"]))]
+        for c in gate.get("claim_conflicts") or []:
+            L += [
+                "> - Claim conflict `%s` on `%s` (%s): claims %s disagree."
+                % (
+                    c.get("id"),
+                    c.get("subject"),
+                    c.get("attribute"),
+                    ", ".join("`%s`" % x for x in c.get("claims") or []),
+                )
+            ]
+        if gate.get("unavailable"):
+            L += [
+                "> - Unavailable records: %s." % ", ".join("`%s`" % x for x in gate["unavailable"])
+            ]
+        for f in gate.get("error_findings") or []:
+            L += [
+                "> - %d `%s` error findings, for example: %s"
+                % (f.get("count", 0), f.get("rule"), _cell(f.get("example")))
+            ]
+        L += [""]
+    if a.get("losses"):
+        L += ["**Losses:**", ""]
+        L += ["- **%s:** %s" % (x.get("id"), _cell(x.get("statement"))) for x in a["losses"]] + [""]
+    mix = a.get("observability_mix") or {}
+    if mix.get("total"):
+        kinds = ", ".join("%d %s" % (k["count"], k["key"]) for k in mix.get("by_kind") or [])
+        roles = ", ".join("%d %s" % (k["count"], k["key"]) for k in mix.get("by_role") or [])
+        L += [
+            "**Observability mix** (%d requirements by evidence kind): %s. Observation role: %s."
+            % (mix["total"], kinds, roles),
+            "",
+        ]
+    counts = a.get("ledger_counts") or {}
+    if counts:
+        by = st.get("risk_dispositions_by_status") or {}
+        L += [
+            "**Risk disposition summary:** %d expressed, %d outside boundary, %d expressed but untested. "
+            "Final dispositions: %s."
+            % (
+                by.get("expressed", 0),
+                by.get("outside_boundary", 0),
+                st.get("untested_expressed_risks", 0),
+                ", ".join("%s %d" % (k.replace("_", " "), n) for k, n in counts.items()),
+            )
+        ]
+    while L and L[-1] == "":
+        L.pop()
+    return L
+
+
 def render_markdown(model):
     run, f = model["run"], model["funnel"]
     sb, au, ex, xe = f["stpa_branches"], f["authoring"], f["export"], f["execution"]
@@ -80,7 +184,8 @@ def render_markdown(model):
     L += ["", "## Pipeline funnel", ""]
     L += _table(
         ["Stage", "Result", "Detail"],
-        [
+        _analysis_funnel_rows(model.get("analysis"))
+        + [
             ["STPA requirements carried", f["stpa_carried"], "attached to loss scenarios"],
             [
                 "STPA branches in test work",
@@ -119,6 +224,7 @@ def render_markdown(model):
             ],
         ],
     )
+    L += _analysis_section(model.get("analysis"))
 
     detected = [s for s in model["scenarios"] if s["disposition"] == "detected"]
     L += ["", "## Confirmed detections", ""]

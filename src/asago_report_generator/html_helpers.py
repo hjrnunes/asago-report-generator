@@ -11,9 +11,10 @@ import re
 from typing import Any
 
 # (URL key, label, description). templates/report.js mirrors these keys and also
-# accepts the older single-letter keys A, B and C.
+# accepts the single-letter keys A (brief), B (workbench), C (audit) and D (analysis).
 VIEWS = (
     ("brief", "Brief", "Findings first: headline counts, funnel and confirmed detections"),
+    ("analysis", "Analysis", "Policy risk funnel, STPA model and the full risk disposition ledger"),
     ("workbench", "Workbench", "Trace each scenario and ledger item through the pipeline"),
     ("audit", "Audit", "Print-ready coverage matrix, dispositions and evidence"),
 )

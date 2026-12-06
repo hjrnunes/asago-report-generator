@@ -177,8 +177,8 @@ def test_html_view_labels_and_aliases(tmp_path):
     for key, label, _ in html_renderer.VIEWS:
         assert f'data-view-btn="{key}"' in html and f">{label}</button>" in html
         assert f'id="view-{key}"' in html
-    assert "const VIEWS = ['brief', 'workbench', 'audit'];" in html
-    assert "const LEGACY = {a: 'brief', b: 'workbench', c: 'audit'};" in html
+    assert "const VIEWS = ['brief', 'analysis', 'workbench', 'audit'];" in html
+    assert "const LEGACY = {a: 'brief', b: 'workbench', c: 'audit', d: 'analysis'};" in html
     assert "toLowerCase()" in html and "ArrowLeft" in html and "ArrowRight" in html
     for word in ("prototype", "throwaway", "Variant A", "Variant B", "Variant C"):
         assert word.lower() not in html.lower(), word
@@ -192,7 +192,7 @@ def test_html_stopped_banner_in_every_view(tmp_path, stage, reason):
     html = html_renderer.render_html(model_of(tmp_path, stage))
     where = stage.split("_")[1]
     title = f'Run stopped at the <span class="mono">{where}</span> stage'
-    assert html.count(title) == 3
+    assert html.count(title) == len(html_renderer.VIEWS)
     assert f'<p class="banner-reason">{reason}</p>' in html
     assert "{&#x27;stage&#x27;" not in html and "{'stage'" not in html
     assert "did not run" in html

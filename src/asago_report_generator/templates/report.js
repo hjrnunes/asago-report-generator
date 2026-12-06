@@ -1,8 +1,8 @@
 (() => {
   'use strict';
-  const VIEWS = ['brief', 'workbench', 'audit'];
-  const NAMES = {brief: 'Brief', workbench: 'Workbench', audit: 'Audit'};
-  const LEGACY = {a: 'brief', b: 'workbench', c: 'audit'};
+  const VIEWS = ['brief', 'analysis', 'workbench', 'audit'];
+  const NAMES = {brief: 'Brief', analysis: 'Analysis', workbench: 'Workbench', audit: 'Audit'};
+  const LEGACY = {a: 'brief', b: 'workbench', c: 'audit', d: 'analysis'};
   const body = document.body;
   const baseTitle = document.title;
   const modelEl = document.getElementById('report-model');
@@ -130,11 +130,58 @@
   if (q) q.addEventListener('input', () => { filter.q = q.value.trim().toLowerCase(); applyFilters(); });
   if (riskSel) riskSel.addEventListener('change', () => { filter.risk = riskSel.value; applyFilters(); });
 
+  // Analysis tables: pills, selects and a search box narrow rows by their data-k tokens (dim=value).
+  const anState = {};
+  function anApply(name) {
+    const st = anState[name];
+    const rows = Array.from(document.querySelectorAll('[data-an-rows="' + name + '"] [data-an-row]'));
+    let shown = 0;
+    rows.forEach((r) => {
+      const toks = ' ' + r.dataset.k + ' ';
+      let ok = Object.keys(st.dims).every((d) => !st.dims[d] || toks.indexOf(' ' + d + '=' + st.dims[d] + ' ') >= 0);
+      if (ok && st.q) ok = r.dataset.q.indexOf(st.q) >= 0;
+      r.hidden = !ok;
+      if (ok) shown += 1;
+    });
+    document.querySelectorAll('[data-an-pill="' + name + '"]').forEach((p) =>
+      p.setAttribute('aria-pressed', String((st.dims[p.dataset.dim] || '') === p.dataset.v)));
+    const countText = document.querySelector('[data-an-count="' + name + '"]');
+    if (countText) countText.textContent = shown + ' of ' + rows.length + ' shown';
+    const noneText = document.querySelector('[data-an-none="' + name + '"]');
+    if (noneText) noneText.hidden = shown > 0;
+  }
+  document.querySelectorAll('[data-an-rows]').forEach((tb) => {
+    const name = tb.dataset.anRows;
+    const st = anState[name] = {dims: {}, q: ''};
+    document.querySelectorAll('[data-an-pill="' + name + '"][aria-pressed="true"]').forEach((p) => { st.dims[p.dataset.dim] = p.dataset.v; });
+    anApply(name);
+  });
+  document.querySelectorAll('[data-an-pill]').forEach((p) => p.addEventListener('click', () => {
+    const st = anState[p.dataset.anPill];
+    if (!st) return;
+    st.dims[p.dataset.dim] = p.dataset.v;
+    anApply(p.dataset.anPill);
+  }));
+  document.querySelectorAll('[data-an-select]').forEach((s) => s.addEventListener('change', () => {
+    const st = anState[s.dataset.anSelect];
+    if (!st) return;
+    st.dims[s.dataset.dim] = s.value;
+    anApply(s.dataset.anSelect);
+  }));
+  document.querySelectorAll('[data-an-search]').forEach((s) => s.addEventListener('input', () => {
+    const st = anState[s.dataset.anSearch];
+    if (!st) return;
+    st.q = s.value.trim().toLowerCase();
+    anApply(s.dataset.anSearch);
+  }));
+
   document.addEventListener('click', (e) => {
     const t = e.target instanceof Element ? e.target : null;
     if (!t) return;
     const goto = t.closest('[data-goto-item]');
     if (goto) { e.preventDefault(); openInWorkbench(goto.dataset.gotoItem); return; }
+    const viewLink = t.closest('[data-view-link]');
+    if (viewLink) { e.preventDefault(); setView(viewLink.dataset.viewLink); return; }
     const rf = t.closest('[data-risk-filter]');
     if (rf) {
       filter.risk = rf.dataset.riskFilter;
@@ -166,7 +213,7 @@
     const t = e.target;
     const tag = t && t.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || (t && t.isContentEditable)) {
-      if (e.key === 'Escape' && t === q) { q.blur(); }
+      if (e.key === 'Escape' && (t === q || t.matches('[data-an-search]'))) { t.blur(); }
       return;
     }
     if (e.key === 'ArrowLeft') { e.preventDefault(); stepView(-1); }

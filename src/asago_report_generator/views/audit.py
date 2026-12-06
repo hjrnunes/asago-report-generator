@@ -39,6 +39,7 @@ from .evidence import (
     _planted,
     _primary_gen,
 )
+from .stpa import audit_scope_box, gate_banner
 
 
 def _c_ids(c: ReportContext, ids: list) -> str:
@@ -424,11 +425,12 @@ def view_audit(c: ReportContext) -> str:
         <p class="small muted">Policy risk coverage and evidence for one end-to-end run. Every count comes from the run's own artefacts.</p></div>
         <table class="doc-meta">{meta}</table>
       </header>
-      {_stop_banner(c)}
+      {_stop_banner(c)}{gate_banner(c.analysis)}
       <h2 class="c-sec"><span class="c-num">1</span>Executive summary</h2>
       <div class="c-kpis">{kpis}</div>
       <p class="c-lede">{c.lede()}</p>
       <ul class="c-findings">{findings}</ul>
+      {audit_scope_box(c.analysis)}
       <h2 class="c-sec"><span class="c-num">2</span>Policy risk coverage matrix</h2>
       {_c_matrix(c)}
     </section>

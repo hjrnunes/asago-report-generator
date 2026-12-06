@@ -4,9 +4,10 @@ Stateless report generator: run directory to bundle to report model to Markdown 
 
 - `src/asago_report_generator/loader.py`: reads a run directory into the bundle. Every stage directory is optional. Strips absolute paths.
 - `src/asago_report_generator/model.py`: `interpret_envelopes(bundle)` builds the `asago-report-model-v1` dict. Classification is rule-based on events and the tool inventory; never key on scenario ids.
+- `src/asago_report_generator/analysis_model.py`: pure interpretation of the map and analyse envelopes into `model["analysis"]` and per-scenario STPA lineage. Absent envelopes leave the model unchanged.
 - `src/asago_report_generator/markdown_renderer.py`: Markdown from the model.
 - `src/asago_report_generator/html_renderer.py`: offline single-file HTML. Loads the templates, fills the `page.html` slots and sets the script hash.
-- `src/asago_report_generator/views/`: Python builders for the Brief, Workbench and Audit views, with `context.py` (derived counts) and `evidence.py` (shared fragments). `html_helpers.py` holds escaping and labels.
+- `src/asago_report_generator/views/`: Python builders for the Brief, Analysis, Workbench and Audit views, with `context.py` (derived counts), `evidence.py` (shared fragments), `funnel.py` (the pipeline funnel) and `stpa.py` (shared STPA fragments). `html_helpers.py` holds escaping and labels.
 - `src/asago_report_generator/templates/`: `tokens.css`, `report.css`, `report.js`, `page.html`. Presentation lives here, not in Python strings. `--template-dir` overrides any of them.
 - `src/asago_report_generator/miniyaml.py`: block-style YAML subset reader.
 - `src/asago_report_generator/cli.py`: `asago-report`.

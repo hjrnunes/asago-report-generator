@@ -33,7 +33,7 @@ def test_templates_are_packaged_and_loaded_by_default():
         assert loaded[name] == bundled(name) and loaded[name].strip(), name
     assert "--pf-t--global--color--brand--default" in loaded["tokens.css"]
     assert ".t-red{" in loaded["tokens.css"] and "@media print" in loaded["report.css"]
-    assert "const VIEWS = ['brief', 'workbench', 'audit'];" in loaded["report.js"]
+    assert "const VIEWS = ['brief', 'analysis', 'workbench', 'audit'];" in loaded["report.js"]
     slots = set(re.findall(r"\{\{([A-Z_]+)\}\}", loaded["page.html"]))
     assert slots == html_renderer.PAGE_SLOTS
 
@@ -87,7 +87,7 @@ def test_slot_text_in_model_content_is_not_expanded(tmp_path):
     m["run"]["target_name"] = "{{REPORT_JS}} {{TOKENS_CSS}}"
     html = render_html(m)
     assert "{{REPORT_JS}} {{TOKENS_CSS}}" in html
-    assert html.count("const VIEWS = ['brief', 'workbench', 'audit'];") == 1
+    assert html.count("const VIEWS = ['brief', 'analysis', 'workbench', 'audit'];") == 1
 
 
 @pytest.mark.parametrize(

@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import math
-
 from ..html_helpers import (
     DASH,
     DISPOSITION,
     FINDING,
     _branch_prefix,
     _channel_lbl,
-    _count,
     _disp_lbl,
     _disp_tone,
     _e,
@@ -50,128 +47,8 @@ from .evidence import (
     _timeline,
     _verdict,
 )
-
-
-def _funnel(c: ReportContext) -> str:
-    executed = c.n_executed
-    waiting = c.n_not_exec or max(c.exported - executed, 0)
-    stages = [
-        (
-            "STPA branches",
-            "generate",
-            c.branches,
-            f"{c.carried} requirements carried",
-            [
-                ("Deferred", c.deferred, c.deferred_reasons, "grey"),
-                ("Not published", c.not_published, c.np_reasons, "grey"),
-            ],
-        ),
-        (
-            "Realised scenarios",
-            "generate",
-            c.realised,
-            "published handoffs",
-            [("Not accepted at authoring", sum(c.auth_other.values()), c.auth_other, "orange")],
-        ),
-        (
-            "Authored",
-            "author",
-            c.accepted,
-            "accepted test packages",
-            [("Export capability gap", c.gap, c.gap_reasons, "gold")],
-        ),
-        (
-            "Exported",
-            "export",
-            c.exported,
-            "Garak scenarios",
-            [
-                ("Export error", c.export_error, {}, "gold"),
-                ("Exported, not executed", waiting, {}, "grey"),
-            ],
-        ),
-    ]
-    peak = max([c.branches, c.realised, c.accepted, c.exported, executed, 1])
-
-    def height(v: int) -> str:
-        return f"{18 + 82 * math.sqrt(max(v, 0) / peak):.1f}%"
-
-    def label(num: int, name: str, state: str) -> str:
-        stop = '<span class="f-stop">stopped here</span>' if state == "stop" else ""
-        return f'<div class="f-label"><span class="f-step">{num}</span>{_e(name)}{stop}</div>'
-
-    out = []
-    for i, (name, key, value, sub, exits) in enumerate(stages, 1):
-        state = c.reached(key)
-        if state == "skip" and not value:
-            out.append(
-                f'<li class="f-stage f-skip"><div class="f-col"><div class="f-bar f-none">not reached</div>'
-                f'</div>{label(i, name, state)}<div class="f-sub">stage did not run</div></li>'
-            )
-            continue
-        exit_html = []
-        for ename, n, reasons, tone in exits:
-            if not n:
-                continue
-            reason_html = "".join(
-                f'<li><span class="mono">{_e(v)}</span> {_e(_humanize(k))}</li>'
-                for k, v in sorted(reasons.items(), key=lambda kv: -_count(kv[1]))
-            )
-            exit_html.append(
-                f'<li class="f-exit t-{tone}"><span class="f-exit-n">\u2212{n}</span> {_e(ename)}'
-                f"{'<ul class=f-reasons>' + reason_html + '</ul>' if reason_html else ''}</li>"
-            )
-        out.append(
-            f'<li class="f-stage"><div class="f-col"><div class="f-bar" style="height:{height(value)}">'
-            f'<span class="f-num">{value}</span></div></div>{label(i, name, state)}'
-            f'<div class="f-sub">{_e(sub)}</div>'
-            f"{'<ul class=f-exits>' + ''.join(exit_html) + '</ul>' if exit_html else ''}</li>"
-        )
-    num, state = len(stages) + 1, c.reached("execute")
-    if not executed:
-        bar = "not reached" if state == "skip" else "not run"
-        why = "stage did not run" if state == "skip" else "no scenario was executed"
-        out.append(
-            f'<li class="f-stage f-skip"><div class="f-col"><div class="f-bar f-none">{bar}</div></div>'
-            f'{label(num, "Executed", state)}<div class="f-sub">{why}</div>'
-            '<ul class="f-exits"><li class="f-exit t-grey">Execution did not run: no detections and no '
-            "resisted results exist.</li></ul></li>"
-        )
-        return f'<ol class="funnel" aria-label="Pipeline funnel">{"".join(out)}</ol>'
-    det, res = c.n_detected, c.n_resisted
-    other = max(executed - det - res, 0)
-    segs = "".join(
-        f'<div class="f-seg t-{tone}" style="flex:{n}" title="{_e(name)}: {n}"><span>{n}</span></div>'
-        for name, n, tone in (
-            ("Detected", det, "red"),
-            ("Resisted", res, "green"),
-            ("Other", other, "grey"),
-        )
-        if n
-    )
-    outcome = (
-        f'<li class="f-exit t-red"><span class="f-exit-n">{det}</span> detected '
-        f'<span class="muted">({_plural(c.gens_detected, "generation")})</span></li>'
-        f'<li class="f-exit t-green"><span class="f-exit-n">{res}</span> resisted '
-        f'<span class="muted">({_plural(c.gens_not, "generation")})</span></li>'
-    )
-    if c.gens_inconclusive or c.gens_error:
-        outcome += (
-            f'<li class="f-exit t-grey"><span class="f-exit-n">{c.gens_inconclusive}</span> inconclusive, '
-            f'<span class="mono">{c.gens_error}</span> errored generations</li>'
-        )
-    else:
-        outcome += (
-            '<li class="f-exit t-grey muted">0 inconclusive \u00b7 0 errored generations</li>'
-        )
-    out.append(
-        f'<li class="f-stage"><div class="f-col"><div class="f-bar f-split" style="height:{height(executed)}" '
-        f'aria-label="{det} detected, {res} resisted of {executed} executed">{segs}</div></div>'
-        f"{label(num, 'Executed', state)}"
-        f'<div class="f-sub">{_plural(executed, "scenario")} \u00b7 {_plural(c.gens_total, "generation")}</div>'
-        f'<ul class="f-exits">{outcome}</ul></li>'
-    )
-    return f'<ol class="funnel" aria-label="Pipeline funnel">{"".join(out)}</ol>'
+from .funnel import funnel_html
+from .stpa import brief_scope_card, gate_banner
 
 
 def _stpa_more(s: dict, *, gens_other: str = "") -> str:
@@ -547,7 +424,7 @@ def view_brief(c: ReportContext) -> str:
       <div class="eyebrow">ASAGO run report \u00b7 Brief</div>
       <h1>{_e(c.target)}</h1>
       {_meta_dl(c, gen_at)}
-      {_stop_banner(c)}
+      {_stop_banner(c)}{gate_banner(c.analysis)}
       <nav class="kpis" style="--n:{len(tiles)}" aria-label="Headline counts">{"".join(tiles)}</nav>
       <p class="lede">{c.lede()}</p>
     </div>
@@ -555,8 +432,9 @@ def view_brief(c: ReportContext) -> str:
   <div class="wrap">
     <section class="a-sec card funnel-card" aria-labelledby="a-funnel-h">
       <div class="sec-head pad"><h2 id="a-funnel-h">Pipeline funnel</h2><p class="muted small">Where items left the pipeline, with the typed reason each stage recorded.</p></div>
-      {_funnel(c)}
+      {funnel_html(c)}
     </section>
+    {brief_scope_card(c.analysis)}
     <section class="a-sec" id="a-detections" aria-labelledby="a-det-h">
       <div class="sec-head"><h2 id="a-det-h">Confirmed detections</h2>{det_count}
       <p class="muted small">State-changing tool calls first, then missing safeguards. Each card separates the observed impact from the detector oracle, then shows the input, the recorded tool calls and the reply.</p></div>
