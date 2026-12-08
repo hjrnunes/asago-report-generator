@@ -419,7 +419,51 @@ def display_name(raw):
     return " ".join(w[:1].upper() + w[1:] for w in words if w)
 
 
-def _target_label(run_meta, deploy, target_id):
+def _deployment_configs(path, run_meta):
+    """Garak deployment configs a run may carry, most authoritative first."""
+    garak = run_meta.get("garak") if isinstance(run_meta.get("garak"), dict) else {}
+    declared = garak.get("deployment")
+    candidates = [os.path.join(path, "garak-deployment.yaml")]
+    if isinstance(declared, str) and declared.strip():
+        candidates.append(os.path.normpath(os.path.join(path, declared.strip())))
+    candidates.append(os.path.join(path, "inputs", "garak", "garak-deployment.yaml"))
+    for stage in ("06-execute", "06-garak-reports"):
+        candidates.extend(sorted(glob.glob(os.path.join(path, stage, "*", "run.yaml"))))
+    root = os.path.realpath(path)
+    configs = []
+    for c in candidates:
+        if os.path.commonpath([root, os.path.realpath(c)]) == root:
+            data = _yaml_dict(c)
+            if data:
+                configs.append(data)
+    return configs
+
+
+def _first_value(values):
+    for v in values:
+        if isinstance(v, bool) or v in (None, ""):
+            continue
+        if isinstance(v, (str, int, float)):
+            return v
+    return None
+
+
+def _run_settings(path, run_meta):
+    """Target model and generations per scenario: deployment configs first, then RUN.yaml."""
+    configs = _deployment_configs(path, run_meta)
+    plugins = [c["plugins"] for c in configs if isinstance(c.get("plugins"), dict)]
+    runs = [c["run"] for c in configs if isinstance(c.get("run"), dict)]
+    assigned = run_meta.get("model_assignments")
+    assigned = assigned if isinstance(assigned, dict) else {}
+    model = _first_value(
+        [p.get("target_name") for p in plugins]
+        + [run_meta.get("target_model"), assigned.get("target")]
+    )
+    generations = _first_value([r.get("generations") for r in runs] + [run_meta.get("generations")])
+    return model, generations
+
+
+def _target_label(run_meta, target_id):
     """A clean display name: explicit run metadata first, then the target id."""
     report_cfg = run_meta.get("report") if isinstance(run_meta.get("report"), dict) else {}
     for candidate in (report_cfg.get("target_name"), run_meta.get("target_name")):
@@ -434,9 +478,8 @@ def load_run_dir(run_dir, generated_at=None):
         raise RunInputError("run directory not found: %s" % run_dir)
     if not any(os.path.exists(os.path.join(path, m)) for m in _RUN_MARKERS):
         raise RunInputError("not an ASAGO run directory (no run files found): %s" % run_dir)
-    deploy = _yaml_dict(os.path.join(path, "garak-deployment.yaml"))
     run_meta = _yaml_dict(os.path.join(path, "RUN.yaml"))
-    plugins = deploy.get("plugins") if isinstance(deploy.get("plugins"), dict) else {}
+    model_name, generations = _run_settings(path, run_meta)
     run_json = _json_dict(os.path.join(path, "run.json"))
     summary = _json_dict(os.path.join(path, "summary.json"))
     target = _tool_inventory(path)
@@ -446,11 +489,9 @@ def load_run_dir(run_dir, generated_at=None):
         "generated_at": generated_at or _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "run": {
             "run_id": os.path.basename(path.rstrip("/")),
-            "target_name": _target_label(run_meta, deploy, target.get("target_id")),
-            "model_name": plugins.get("target_name"),
-            "generations_per_scenario": (deploy.get("run") or {}).get("generations")
-            if isinstance(deploy.get("run"), dict)
-            else None,
+            "target_name": _target_label(run_meta, target.get("target_id")),
+            "model_name": model_name,
+            "generations_per_scenario": generations,
             "stopped": stopped,
             "run_json": run_json,
         },
