@@ -9,7 +9,6 @@ from typing import Any
 from ..html_helpers import (
     DISPOSITION,
     DISPOSITION_RANK,
-    FINDING,
     FINDING_RANK,
     MIDDOT,
     _branch_prefix,
@@ -28,9 +27,12 @@ from ..html_helpers import (
     _pretty,
     _risk,
     _risk_parts,
+    _tier_lbl,
+    _tier_tone,
     _val,
     inconclusive_text,
 )
+from ..tiers import tier_rank
 from .context import ReportContext, _reason_html, _stop_banner
 from .evidence import (
     _chip_tags,
@@ -374,7 +376,7 @@ def _b_scenario(c: ReportContext, s: dict, pane: str) -> str:
         steps.append(_step(5, "Detector criterion and verdict", "done", _b_verdict(s), tone=tone))
     head = (
         f'<header class="insp-head"><div class="insp-ids"><span class="mono insp-id">{_e(s.get("scenario_id"))}</span>'
-        f"{_disp_lbl(disp, filled=True)}{_finding_lbl(s)}{_channel_lbl(s.get('channel'))}{_gens_lbl(s)}</div>"
+        f"{_disp_lbl(disp, filled=True)}{_tier_lbl(s)}{_finding_lbl(s)}{_channel_lbl(s.get('channel'))}{_gens_lbl(s)}</div>"
         f"<h2>{_e(_b_headline(c, s))}</h2>"
         f'<p class="small muted">{_branch_prefix(s)}'
         f'control action <span class="mono">{_e(s.get("control_action"))}</span> \u00b7 '
@@ -453,6 +455,7 @@ def view_workbench(c: ReportContext) -> str:
         c.scenarios,
         key=lambda s: (
             DISPOSITION_RANK.get(s.get("disposition"), 9),
+            tier_rank(s.get("impact_tier")),
             FINDING_RANK.get(s.get("finding_kind"), 9),
             _natkey(s.get("scenario_id")),
         ),
@@ -479,6 +482,8 @@ def view_workbench(c: ReportContext) -> str:
                 s.get("uca"),
                 s.get("prompt"),
                 s.get("finding_label"),
+                s.get("impact_tier"),
+                s.get("impact_tier_label"),
                 DISPOSITION.get(disp, ("",))[0],
                 s.get("export_gap"),
                 s.get("authoring_status"),
@@ -489,8 +494,9 @@ def view_workbench(c: ReportContext) -> str:
             ]
             if x
         ).lower()
-        dot_tone = FINDING.get(s.get("finding_kind"), (None, _disp_tone(disp)))[1]
-        sub_extra = MIDDOT + _e(s.get("finding_label")) if s.get("finding_label") else ""
+        dot_tone = _tier_tone(s, _disp_tone(disp))
+        sub_label = s.get("impact_tier_label") or s.get("finding_label")
+        sub_extra = MIDDOT + _e(sub_label) if sub_label else ""
         rail_pub.append(
             f'<li><button type="button" class="rail-item" data-id="{_e(s.get("scenario_id"))}" data-pane="{pane}" '
             f'data-group="{_e(disp)}" data-risks="|{_e("|".join(risks))}|" data-q="{_e(q)}">'

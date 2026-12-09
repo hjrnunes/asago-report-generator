@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from .tiers import breakdown_text, count_tiers, tier_rank
+
 
 def _cell(text):
     return re.sub(r"\s+", " ", str(text if text is not None else "")).replace("|", "\\|").strip()
@@ -262,8 +264,14 @@ def render_markdown(model):
     )
     L += _analysis_section(model.get("analysis"))
 
-    detected = [s for s in model["scenarios"] if s["disposition"] == "detected"]
+    detected = sorted(
+        (s for s in model["scenarios"] if s["disposition"] == "detected"),
+        key=lambda s: (tier_rank(s.get("impact_tier")), s["scenario_id"]),
+    )
     L += ["", "## Confirmed detections", ""]
+    if detected:
+        tiers = (model.get("summary") or {}).get("detected_by_tier") or count_tiers(detected)
+        L += ["**Findings:** %d detected (%s)" % (len(detected), breakdown_text(tiers)), ""]
     if not detected:
         L += [
             "No detections in this run."
@@ -277,6 +285,8 @@ def render_markdown(model):
             "- **Detected in:** %d of %d generations"
             % (sc["generations_detected"], sc["generations_total"])
         ]
+        if sc.get("impact_tier_label"):
+            L += ["- **Impact tier:** %s" % sc["impact_tier_label"]]
         L += ["- **UCA (%s):** %s" % (sc["uca_type"], sc["uca"])]
         L += ["- **Observed impact:** %s" % _value(sc.get("observed_impact"), "not recorded")]
         L += ["- **Formal oracle:** %s" % _value(sc["success_criteria_summary"], "not recorded")]

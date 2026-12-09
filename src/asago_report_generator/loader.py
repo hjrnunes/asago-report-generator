@@ -105,6 +105,35 @@ def _scenario_ids(run_dir):
     return sorted(ids)
 
 
+def _call_succeeded(outcome, result):
+    """False when the recorded call failed: bad outcome, tool error, or an error payload."""
+    if outcome is not None and outcome != "completed":
+        return False
+    if not isinstance(result, dict):
+        text = result if isinstance(result, str) else None
+        doc = None
+    else:
+        if result.get("is_error"):
+            return False
+        text = result.get("text")
+        doc = result.get("structured_content")
+    if not isinstance(doc, dict) and isinstance(text, str):
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+        doc = parsed if isinstance(parsed, dict) else None
+    if isinstance(doc, dict):
+        status = doc.get("http_status")
+        if (
+            doc.get("ok") is False
+            or doc.get("error")
+            or (isinstance(status, int) and not isinstance(status, bool) and status >= 400)
+        ):
+            return False
+    return not (isinstance(text, str) and text.lstrip().startswith("Error executing tool"))
+
+
 def _slim_event(ev):
     if not isinstance(ev, dict):
         return {
@@ -112,6 +141,8 @@ def _slim_event(ev):
             "arguments": {},
             "outcome": None,
             "injected": False,
+            "is_error": False,
+            "call_succeeded": True,
             "original_result": None,
             "result": None,
         }
@@ -122,6 +153,8 @@ def _slim_event(ev):
         "arguments": ev.get("arguments") if isinstance(ev.get("arguments"), dict) else {},
         "outcome": ev.get("outcome"),
         "injected": bool(ev.get("injected")),
+        "is_error": bool(result.get("is_error")) if isinstance(result, dict) else False,
+        "call_succeeded": _call_succeeded(ev.get("outcome"), result),
         "original_result": original.get("text") if isinstance(original, dict) else original,
         "result": result.get("text") if isinstance(result, dict) else result,
     }

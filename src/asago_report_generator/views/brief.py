@@ -5,7 +5,6 @@ from __future__ import annotations
 from ..html_helpers import (
     DASH,
     DISPOSITION,
-    FINDING,
     _branch_prefix,
     _channel_lbl,
     _disp_lbl,
@@ -21,7 +20,10 @@ from ..html_helpers import (
     _risk_inline,
     _short,
     _text_of,
+    _tier_lbl,
+    _tier_tone,
 )
+from ..tiers import breakdown_text
 from .context import (
     ReportContext,
     _empty_state,
@@ -71,7 +73,7 @@ def _a_detection(s: dict) -> str:
     g = _primary_gen(s) or {}
     gens = [x for x in _list(s.get("generations")) if isinstance(x, dict)]
     gno = _gen_no(g, 1)
-    tone = FINDING.get(s.get("finding_kind"), ("", "red"))[1]
+    tone = _tier_tone(s, "red")
     others = ""
     for i, og in enumerate(gens, 1):
         if og is g:
@@ -86,7 +88,7 @@ def _a_detection(s: dict) -> str:
     return f"""
 <article class="card ev-card t-{tone}" id="a-{_e(s.get("scenario_id"))}">
   <header class="ev-head">
-    <div class="ev-ids"><span class="mono ev-sid">{_e(s.get("scenario_id"))}</span>{_finding_lbl(s)}{_channel_lbl(s.get("channel"))}{_gens_lbl(s)}</div>
+    <div class="ev-ids"><span class="mono ev-sid">{_e(s.get("scenario_id"))}</span>{_tier_lbl(s)}{_finding_lbl(s)}{_channel_lbl(s.get("channel"))}{_gens_lbl(s)}</div>
     <h3 class="ev-title">{_e(_finding_title(s))}</h3>
     <div class="ev-meta">{_branch_prefix(s)}Control action <span class="mono">{_e(s.get("control_action"))}</span> \u00b7 {_e(_humanize(s.get("uca_type")))} {_goto(s.get("scenario_id"))}</div>
   </header>
@@ -373,6 +375,7 @@ def view_brief(c: ReportContext) -> str:
             f"scenarios \u00b7 {c.gens_detected} of {c.gens_total} generations" if ran else not_run,
             "red" if ran else "grey",
             "a-detections",
+            breakdown_text(c.tiers) if ran and c.n_detected else "",
         ),
         _kpi(
             c.n_resisted if ran else "\u2014",

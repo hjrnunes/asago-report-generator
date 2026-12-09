@@ -4,6 +4,7 @@ Stateless report generator: run directory to bundle to report model to Markdown 
 
 - `src/asago_report_generator/loader.py`: reads a run directory into the bundle. Every stage directory is optional. Strips absolute paths.
 - `src/asago_report_generator/model.py`: `interpret_envelopes(bundle)` builds the `asago-report-model-v1` dict. Classification is rule-based on events and the tool inventory; never key on scenario ids.
+- `src/asago_report_generator/tiers.py`: impact tiers for detected findings (rank, label, tone, breakdown text), shared by the model and every renderer.
 - `src/asago_report_generator/analysis_model.py`: pure interpretation of the map and analyse envelopes into `model["analysis"]` and per-scenario STPA lineage. Absent envelopes leave the model unchanged.
 - `src/asago_report_generator/markdown_renderer.py`: Markdown from the model.
 - `src/asago_report_generator/html_renderer.py`: offline single-file HTML. Loads the templates, fills the `page.html` slots and sets the script hash.

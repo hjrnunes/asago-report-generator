@@ -7,6 +7,7 @@ from collections import Counter
 from typing import Any
 
 from ..html_helpers import FINDING_RANK, STAGES, _count, _e, _list, _natkey, _plural, _risk_parts
+from ..tiers import count_tiers, tier_rank
 
 
 class ReportContext:
@@ -83,10 +84,12 @@ class ReportContext:
         self.detections = sorted(
             (s for s in self.scenarios if s.get("disposition") == "detected"),
             key=lambda s: (
+                tier_rank(s.get("impact_tier")),
                 FINDING_RANK.get(s.get("finding_kind"), 9),
                 _natkey(s.get("scenario_id")),
             ),
         )
+        self.tiers = count_tiers(self.detections)
         self.indirect = [
             s for s in self.executed if s.get("channel") == "indirect" or s.get("planted_op")
         ]
@@ -244,11 +247,12 @@ def _meta_dl(c: ReportContext, generated: Any) -> str:
     )
 
 
-def _kpi(n: Any, label: str, sub: str, tone: str, target: str) -> str:
+def _kpi(n: Any, label: str, sub: str, tone: str, target: str, extra: str = "") -> str:
+    extra_html = f'<span class="kpi-s kpi-tiers">{_e(extra)}</span>' if extra else ""
     return (
         f'<a class="kpi t-{tone}" href="#{target}" data-open="{target}">'
         f'<span class="kpi-n">{_e(n)}</span><span class="kpi-l">{_e(label)}</span>'
-        f'<span class="kpi-s">{_e(sub)}</span></a>'
+        f'<span class="kpi-s">{_e(sub)}</span>{extra_html}</a>'
     )
 
 

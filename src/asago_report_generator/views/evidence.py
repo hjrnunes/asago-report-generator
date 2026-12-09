@@ -7,7 +7,6 @@ from typing import Any
 
 from ..html_helpers import (
     _MISSING,
-    FINDING,
     _as_obj,
     _e,
     _finding_lbl,
@@ -18,6 +17,8 @@ from ..html_helpers import (
     _plural,
     _pretty,
     _short,
+    _tier_lbl,
+    _tier_tone,
     _val,
 )
 
@@ -142,6 +143,12 @@ def _chip_tags(ev: dict) -> tuple[list[str], str]:
     if outcome and outcome != "completed":
         classes.append("err")
         tags.append(f'<span class="chip-tag tg-err">{_e(outcome)}</span>')
+    elif ev.get("call_succeeded") is False:
+        classes.append("err")
+        label = "error" if ev.get("is_error") else "rejected"
+        tags.append(
+            f'<span class="chip-tag tg-err" title="The tool call did not succeed">{label}</span>'
+        )
     return classes, "".join(tags)
 
 
@@ -299,11 +306,11 @@ def _held(s: dict) -> str:
 
 def _facts(s: dict, *, raw_open: bool = False) -> str:
     """Observed impact and detector oracle side by side, labelled so neither reads as the other."""
-    tone = FINDING.get(s.get("finding_kind"), ("", "grey"))[1]
+    tone = _tier_tone(s)
     impact = (
         f'<div class="fact t-{tone}"><div class="fact-k">Observed impact'
         '<span class="fact-src">what the recorded tool calls show</span></div>'
-        f'<div class="fact-v">{_finding_lbl(s)}<span>{_e(_impact_text(s))}</span></div></div>'
+        f'<div class="fact-v">{_tier_lbl(s)}{_finding_lbl(s)}<span>{_e(_impact_text(s))}</span></div></div>'
     )
     summary = s.get("success_criteria_summary")
     expr = (

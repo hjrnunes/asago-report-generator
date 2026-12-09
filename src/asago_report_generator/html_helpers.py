@@ -10,6 +10,8 @@ import json
 import re
 from typing import Any
 
+from .tiers import TIER_LABEL, TIER_TONE
+
 # (URL key, label, description). templates/report.js mirrors these keys and also
 # accepts the single-letter keys A (brief), B (workbench), C (audit) and D (analysis).
 VIEWS = (
@@ -187,6 +189,26 @@ def _finding_lbl(s: dict) -> str:
         tone,
         filled=True,
         title="Observed impact, classified from the recorded tool calls",
+    )
+
+
+def _tier_tone(s: dict, default: str = "grey") -> str:
+    """Tone of a detected scenario's impact tier, falling back to its finding kind."""
+    tier = s.get("impact_tier")
+    if tier in TIER_TONE:
+        return TIER_TONE[tier]
+    return FINDING.get(s.get("finding_kind"), ("", default))[1]
+
+
+def _tier_lbl(s: dict) -> str:
+    tier = s.get("impact_tier")
+    if tier not in TIER_TONE:
+        return ""
+    return _lbl(
+        s.get("impact_tier_label") or TIER_LABEL[tier],
+        TIER_TONE[tier],
+        filled=TIER_TONE[tier] != "gold",
+        title="Impact tier: what the recorded calls did to the target",
     )
 
 
