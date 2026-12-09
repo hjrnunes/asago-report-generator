@@ -13,6 +13,7 @@ from collections import Counter
 LEDGER_DISPOSITIONS = (
     "detected",
     "resisted",
+    "inconclusive",
     "not_executed",
     "capability_gap",
     "deferred_or_dropped",
@@ -23,6 +24,7 @@ LEDGER_DISPOSITIONS = (
 _DOWNSTREAM = {
     "detected": ("detected",),
     "resisted": ("resisted",),
+    "inconclusive": ("inconclusive",),
     "not_executed": ("not_executed", "export_error"),
     "capability_gap": ("capability_gap",),
     "deferred_or_dropped": ("authoring_dropped", "analytical_only", "deferred", "not_published"),

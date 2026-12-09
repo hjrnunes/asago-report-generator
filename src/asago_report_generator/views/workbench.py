@@ -29,6 +29,7 @@ from ..html_helpers import (
     _risk,
     _risk_parts,
     _val,
+    inconclusive_text,
 )
 from .context import ReportContext, _reason_html, _stop_banner
 from .evidence import (
@@ -167,7 +168,8 @@ def _b_gen(s: dict, g: dict, idx: int) -> str:
 def _b_verdict(s: dict) -> str:
     total = s.get("generations_total") or len(_list(s.get("generations")))
     hit = s.get("generations_detected") or 0
-    tone = "red" if hit else "green"
+    inconclusive = s.get("disposition") == "inconclusive"
+    tone = "red" if hit else "grey" if inconclusive else "green"
     detail = (
         _facts(s, raw_open=True)
         if s.get("disposition") == "detected"
@@ -175,7 +177,7 @@ def _b_verdict(s: dict) -> str:
     )
     return (
         f'<div class="verdict-line"><span class="big-verdict t-{tone}">{hit}/{total}</span>'
-        f"<span>generations detected</span>{_disp_lbl(s.get('disposition'), filled=True)}</div>{detail}"
+        f"<span>{_e(inconclusive_text(s)) if inconclusive else 'generations detected'}</span>{_disp_lbl(s.get('disposition'), filled=True)}</div>{detail}"
     )
 
 
@@ -190,6 +192,8 @@ def _b_headline(c: ReportContext, s: dict) -> str:
             if total
             else "Resisted"
         )
+    if disp == "inconclusive":
+        return "Inconclusive: no generation reached a verdict, so nothing was tested"
     if disp == "not_executed":
         return (
             f"Exported, not executed: {c.stop_clause()}" if c.stopped else "Exported, not executed"
@@ -355,7 +359,15 @@ def _b_scenario(c: ReportContext, s: dict, pane: str) -> str:
             or '<p class="muted">The scenario was exported, but no generation was recorded.</p>'
         )
         steps.append(_step(4, "Execution trace", "done", f'<div class="gens">{trace}</div>'))
-        tone = "red" if disp == "detected" else "green" if disp == "resisted" else ""
+        tone = (
+            "red"
+            if disp == "detected"
+            else "green"
+            if disp == "resisted"
+            else "grey"
+            if disp == "inconclusive"
+            else ""
+        )
         steps.append(_step(5, "Detector criterion and verdict", "done", _b_verdict(s), tone=tone))
     head = (
         f'<header class="insp-head"><div class="insp-ids"><span class="mono insp-id">{_e(s.get("scenario_id"))}</span>'
@@ -520,6 +532,8 @@ def view_workbench(c: ReportContext) -> str:
         ("detected", "Detected", "red"),
         ("resisted", "Resisted", "green"),
     ]
+    if present["inconclusive"]:
+        pill_defs.append(("inconclusive", "Inconclusive", "grey"))
     if present["not_executed"]:
         pill_defs.append(("not_executed", "Not executed", "grey"))
     pill_defs.append(("capability_gap", "Gap", "gold"))

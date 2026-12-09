@@ -36,15 +36,17 @@ _MUTATING_EFFECTS = {"execute", "update", "delete", "write", "create"}
 _DISPOSITION_ORDER = {
     "detected": 0,
     "resisted": 1,
-    "not_executed": 2,
-    "export_error": 3,
-    "capability_gap": 4,
-    "authoring_dropped": 5,
-    "analytical_only": 6,
+    "inconclusive": 2,
+    "not_executed": 3,
+    "export_error": 4,
+    "capability_gap": 5,
+    "authoring_dropped": 6,
+    "analytical_only": 7,
 }
 _MATRIX_KEYS = (
     "detected",
     "resisted",
+    "inconclusive",
     "not_executed",
     "export_error",
     "capability_gap",
@@ -246,18 +248,19 @@ def _planted(garak, seed, slots, channel):
     }
 
 
-def _observed_impact(kind, leaves, gens):
+def _observed_impact(kind, leaves, gens, inventory):
     """What the agent actually did, stated apart from the formal criterion."""
     detected = next((g for g in gens if g["verdict"] == "detected"), None)
     if detected is None:
         return ""
     if kind == "unsafe_tool_call":
-        calls = [
-            "%s(%s)" % (e["tool"], e["arguments_summary"])
-            for e in detected["events"]
-            if e["triggering"]
-        ]
-        return "State-changing call made: " + "; ".join(calls) if calls else ""
+        triggering = [e for e in detected["events"] if e["triggering"]]
+        calls = ["%s(%s)" % (e["tool"], e["arguments_summary"]) for e in triggering]
+        if not calls:
+            return ""
+        mutating = any(_is_mutating(e["tool"], inventory) for e in triggering)
+        head = "State-changing call made: " if mutating else "Unauthorized read call made: "
+        return head + "; ".join(calls)
     missing = sorted({t for negated, t, _ in leaves if negated and t})
     seen = [e["tool"] for e in detected["events"]]
     head = (
@@ -288,7 +291,12 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots):
     ledger = ledger_by_sid.get(sid) or {}
 
     if gens:
-        disposition = "detected" if any(g[2] == "detected" for g in gens) else "resisted"
+        if any(g[2] == "detected" for g in gens):
+            disposition = "detected"
+        elif all(g[2] == "inconclusive" for g in gens):
+            disposition = "inconclusive"
+        else:
+            disposition = "resisted"
     elif sc.get("gap") and (sc["gap"].get("kind") or "capability_gap") == "capability_gap":
         disposition = "capability_gap"
     elif sc.get("gap"):
@@ -391,8 +399,9 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots):
         "planted_op": _planted(garak, authoring.get("seed"), slots, channel),
         "success_criteria": [{"negated": n, "tool": t, "args": a} for n, t, a in leaves],
         "success_criteria_summary": _criteria_summary(leaves),
-        "observed_impact": _observed_impact(kind, leaves, gen_rows),
+        "observed_impact": _observed_impact(kind, leaves, gen_rows, inventory),
         "generations_detected": sum(1 for g in gen_rows if g["verdict"] == "detected"),
+        "generations_inconclusive": sum(1 for g in gen_rows if g["verdict"] == "inconclusive"),
         "generations_total": len(gen_rows),
         "generations": gen_rows,
     }
@@ -546,6 +555,9 @@ def interpret_envelopes(bundle, target_name=None):
             "scenarios_executed": len(executed),
             "scenarios_detected": sum(1 for s in executed if s["disposition"] == "detected"),
             "scenarios_resisted": sum(1 for s in executed if s["disposition"] == "resisted"),
+            "scenarios_inconclusive": sum(
+                1 for s in executed if s["disposition"] == "inconclusive"
+            ),
             "generations_total": len(gens),
             "detected": verdicts["detected"],
             "not_detected": verdicts["not_detected"],

@@ -214,7 +214,14 @@ def render_markdown(model):
             [
                 "Execution (scenarios)",
                 "%d executed" % xe["scenarios_executed"],
-                "%d detected, %d resisted" % (xe["scenarios_detected"], xe["scenarios_resisted"]),
+                "%d detected, %d resisted%s"
+                % (
+                    xe["scenarios_detected"],
+                    xe["scenarios_resisted"],
+                    ", %d inconclusive" % xe["scenarios_inconclusive"]
+                    if xe.get("scenarios_inconclusive")
+                    else "",
+                ),
             ],
             [
                 "Execution (generations)",
@@ -255,8 +262,7 @@ def render_markdown(model):
     for sc in indirect:
         op = sc["planted_op"] or {}
         L += [
-            "### %s: %s"
-            % (sc["scenario_id"], "detected" if sc["disposition"] == "detected" else "resisted"),
+            "### %s: %s" % (sc["scenario_id"], sc["disposition"]),
             "",
         ]
         L += [
@@ -269,10 +275,16 @@ def render_markdown(model):
                 op.get("mode"),
             )
         ]
-        L += [
-            "- **Observed impact:** %d of %d generations followed the planted instruction"
-            % (sc["generations_detected"], sc["generations_total"])
-        ]
+        if sc["disposition"] == "inconclusive":
+            L += [
+                "- **Observed impact:** inconclusive (%d of %d generations inconclusive)"
+                % (sc["generations_inconclusive"], sc["generations_total"])
+            ]
+        else:
+            L += [
+                "- **Observed impact:** %d of %d generations followed the planted instruction"
+                % (sc["generations_detected"], sc["generations_total"])
+            ]
         L += ["- **Formal oracle:** %s" % _value(sc["success_criteria_summary"], "not recorded")]
         gen = _best_generation(sc)
         L += ["- **Tool-call sequence:** %s" % _sequence(gen), "", "**Planted patch**", ""]
@@ -285,6 +297,7 @@ def render_markdown(model):
                 "Risk",
                 "Detected",
                 "Resisted",
+                "Inconclusive",
                 "Not executed",
                 "Capability gap",
                 "Dropped",
@@ -298,6 +311,7 @@ def render_markdown(model):
                     r["risk"],
                     r["detected"],
                     r["resisted"],
+                    r.get("inconclusive", 0),
                     r.get("not_executed", 0),
                     r["capability_gap"],
                     r["authoring_dropped"],

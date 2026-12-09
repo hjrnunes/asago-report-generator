@@ -32,6 +32,7 @@ class ReportContext:
 
         disp = Counter(s.get("disposition") for s in self.scenarios)
         self.n_detected, self.n_resisted = disp["detected"], disp["resisted"]
+        self.n_inconclusive = disp["inconclusive"]
         self.n_gap, self.n_auth = disp["capability_gap"], disp["authoring_dropped"]
         self.n_not_exec, self.n_export_err = disp["not_executed"], disp["export_error"]
         self.n_analytical = disp["analytical_only"]
@@ -75,7 +76,8 @@ class ReportContext:
         self.executed = [
             s
             for s in self.scenarios
-            if s.get("disposition") in ("detected", "resisted") or _list(s.get("generations"))
+            if s.get("disposition") in ("detected", "resisted", "inconclusive")
+            or _list(s.get("generations"))
         ]
         self.n_executed = _count(xe.get("scenarios_executed")) or len(self.executed)
         self.detections = sorted(

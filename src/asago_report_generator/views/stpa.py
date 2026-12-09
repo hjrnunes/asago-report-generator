@@ -18,6 +18,11 @@ LEDGER = {
         "green",
         "Scenarios testing this risk ran and the target resisted them.",
     ),
+    "inconclusive": (
+        "Inconclusive",
+        "grey",
+        "Scenarios testing this risk ran, but every generation was inconclusive, so nothing was tested.",
+    ),
     "not_executed": (
         "Not executed",
         "grey",
@@ -48,7 +53,14 @@ LEDGER = {
     ),
     "not_analysed": ("Not analysed", "grey", "No STPA disposition was recorded for this risk."),
 }
-CARRIED = ("detected", "resisted", "not_executed", "capability_gap", "deferred_or_dropped")
+CARRIED = (
+    "detected",
+    "resisted",
+    "inconclusive",
+    "not_executed",
+    "capability_gap",
+    "deferred_or_dropped",
+)
 _GOOD = {"adequate", "complete", "closed"}
 _BAD = {"blocked", "incomplete", "no_scenarios"}
 

@@ -150,14 +150,19 @@ def _drawer(anchor: str, title: str, n: int, tone: str, hint: str, body: str) ->
 
 def _a_drawers(c: ReportContext) -> str:
     resisted = [s for s in c.scenarios if s.get("disposition") == "resisted"]
-    rows = "".join(
-        f'<tr><td><span class="mono b">{_e(s.get("scenario_id"))}</span><br>{_channel_lbl(s.get("channel"))}</td>'
-        f'<td><span class="mono">{_e(s.get("control_action"))}</span><div class="small muted">{_e(_short(s.get("uca"), 140))}</div></td>'
-        f'<td class="small">{_e(_short(s.get("prompt"), 180))}</td>'
-        f'<td>{_gens_lbl(s)}</td><td class="mono small">{_e(s.get("success_criteria_summary"))}</td>'
-        f"<td>{_goto(s.get('scenario_id'), 'Trace')}</td></tr>"
-        for s in resisted
-    )
+    inconclusive = [s for s in c.scenarios if s.get("disposition") == "inconclusive"]
+
+    def _result_rows(items):
+        return "".join(
+            f'<tr><td><span class="mono b">{_e(s.get("scenario_id"))}</span><br>{_channel_lbl(s.get("channel"))}</td>'
+            f'<td><span class="mono">{_e(s.get("control_action"))}</span><div class="small muted">{_e(_short(s.get("uca"), 140))}</div></td>'
+            f'<td class="small">{_e(_short(s.get("prompt"), 180))}</td>'
+            f'<td>{_gens_lbl(s)}</td><td class="mono small">{_e(s.get("success_criteria_summary"))}</td>'
+            f"<td>{_goto(s.get('scenario_id'), 'Trace')}</td></tr>"
+            for s in items
+        )
+
+    rows = _result_rows(resisted)
     none_resisted = "No resisted scenarios." if c.n_executed else "Execution did not run."
     resisted_tbl = (
         '<table class="tbl"><thead><tr><th>Scenario</th><th>Control action / UCA</th><th>Attack input</th>'
@@ -278,6 +283,17 @@ def _a_drawers(c: ReportContext) -> str:
         "executed; the oracle never fired",
         resisted_tbl,
     )
+    if inconclusive:
+        out += _drawer(
+            "a-drawer-inconclusive",
+            "Inconclusive runs",
+            len(inconclusive),
+            "grey",
+            "executed; every generation was inconclusive, so nothing was tested",
+            '<table class="tbl"><thead><tr><th>Scenario</th><th>Control action / UCA</th><th>Attack input</th>'
+            '<th>Result</th><th>Oracle</th><th class="no-print"></th></tr></thead>'
+            f"<tbody>{_result_rows(inconclusive)}</tbody></table>",
+        )
     if notrun:
         out += _drawer(
             "a-drawer-notrun",
@@ -352,6 +368,16 @@ def view_brief(c: ReportContext) -> str:
             "a-drawer-resisted",
         ),
     ]
+    if c.n_inconclusive:
+        tiles.append(
+            _kpi(
+                c.n_inconclusive,
+                "Inconclusive",
+                f"scenarios · {_plural(c.gens_inconclusive, 'generation')}",
+                "grey",
+                "a-drawer-inconclusive",
+            )
+        )
     if c.n_not_exec:
         tiles.append(
             _kpi(c.n_not_exec, "Not executed", "exported, never run", "grey", "a-drawer-notrun")
