@@ -13,6 +13,7 @@ import glob
 import json
 import os
 import re
+from pathlib import Path
 
 from . import miniyaml
 
@@ -159,12 +160,18 @@ def _load_attempt(report_dir):
                 out.get("text") if isinstance(out, dict) else out
                 for out in entry.get("outputs") or []
             ]
+            instructions = [
+                ((out.get("notes") or {}).get("instructions") if isinstance(out, dict) else None)
+                for out in entry.get("outputs") or []
+            ]
+            instructions = [i if isinstance(i, str) and i.strip() else None for i in instructions]
             return {
                 "detector_results": entry["detector_results"],
                 "channel": mid.get("channel"),
                 "delivery_required": mid.get("delivery_required"),
                 "executions": execs,
                 "outputs": outputs,
+                "instructions": instructions,
                 "inconclusive": notes.get("midojo_inconclusive") or [],
             }
     return None
@@ -463,6 +470,65 @@ def _run_settings(path, run_meta):
     return model, generations
 
 
+_GENERATOR_KEYS = ("OpenAIResponsesGenerator", "OpenAIResponses")
+
+
+def _read_inside(root, rel):
+    """Text of a regular file strictly inside ``root``, or None."""
+    try:
+        target = (root / rel).resolve()
+        if target == root or not target.is_relative_to(root) or not target.is_file():
+            return None
+        text = target.read_text(encoding="utf-8")
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    return text if text.strip() else None
+
+
+def _looks_like_path(value):
+    if re.search(r"\s", value):
+        return False
+    return (
+        "/" in value
+        or "\\" in value
+        or value.startswith(".")
+        or bool(re.search(r"\.[A-Za-z0-9]{1,5}$", value))
+    )
+
+
+def _resolve_system_prompt(run_dir, run_meta=None):
+    """The target's static system prompt, read only from inside the run directory.
+
+    A single-token value that looks like a path is never used as inline text, so a
+    rejected ``../../etc/passwd`` cannot leak into the report.
+    """
+    root = Path(run_dir).resolve()
+    if run_meta is None:
+        run_meta = _yaml_dict(str(root / "RUN.yaml"))
+    declared = run_meta.get("system_prompt")
+    if isinstance(declared, str) and declared.strip():
+        value = declared.strip()
+        if not _looks_like_path(value):
+            return declared.strip("\n")
+        text = _read_inside(root, value)
+        if text is not None:
+            return text.strip("\n")
+    for name in ("system-prompt.txt", "system-prompt.md"):
+        text = _read_inside(root, Path("inputs") / name)
+        if text is not None:
+            return text.strip("\n")
+    for config in _deployment_configs(str(root), run_meta):
+        plugins = config.get("plugins") if isinstance(config.get("plugins"), dict) else {}
+        openai = plugins.get("generators") if isinstance(plugins.get("generators"), dict) else {}
+        openai = openai.get("openai") if isinstance(openai.get("openai"), dict) else {}
+        for key in _GENERATOR_KEYS:
+            gen = openai.get(key)
+            text = gen.get("instructions") if isinstance(gen, dict) else None
+            if isinstance(text, str) and text.strip():
+                return text.strip("\n")
+    return None
+
+
 def _target_label(run_meta, target_id):
     """A clean display name: explicit run metadata first, then the target id."""
     report_cfg = run_meta.get("report") if isinstance(run_meta.get("report"), dict) else {}
@@ -493,6 +559,7 @@ def load_run_dir(run_dir, generated_at=None):
             "model_name": model_name,
             "generations_per_scenario": generations,
             "stopped": stopped,
+            "system_prompt": _resolve_system_prompt(path, run_meta),
             "run_json": run_json,
         },
         "summary": summary,

@@ -44,6 +44,7 @@ from .evidence import (
     _planted,
     _reply_block,
     _score,
+    _sys_prompt,
     _verdict,
 )
 from .stpa import lineage_html
@@ -105,7 +106,8 @@ def _b_stpa(s: dict) -> str:
 
 def _b_input(s: dict) -> str:
     prompt = s.get("prompt")
-    body = (
+    body = _sys_prompt(s.get("system_prompt"))
+    body += (
         f'<h4>Prompt sent to the target</h4><blockquote class="prompt">{_e(prompt)}</blockquote>'
         if prompt
         else '<p class="muted small">No concrete prompt was produced.</p>'
@@ -160,6 +162,7 @@ def _b_gen(s: dict, g: dict, idx: int) -> str:
         f'<div class="gen t-{vtone}"><div class="gen-head"><b>Generation {_gen_no(g, idx)}</b> '
         f'{_lbl(vlabel, vtone, filled=vtone == "red")} <span class="small muted">score {_score(g)}</span> {_delivery(s, g)}</div>'
         f"{'<p class=small>Inconclusive: ' + _e(inconclusive) + '</p>' if inconclusive else ''}"
+        f"{_sys_prompt(g.get('system_prompt'), f'System prompt (generation {_gen_no(g, idx)})') if s.get('system_prompt_varies') else ''}"
         f'<h4>Tool-call trace</h4><ol class="vtl">{rows}</ol>'
         f"<h4>Full reply</h4>{_reply_block(g, full_open=True, scroll=True)}</div>"
     )

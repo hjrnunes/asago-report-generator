@@ -39,6 +39,7 @@ from .evidence import (
     _oracle_misses,
     _planted,
     _primary_gen,
+    _scenario_sys_prompt,
 )
 from .stpa import audit_scope_box, gate_banner
 
@@ -347,6 +348,8 @@ def _c_evidence(c: ReportContext, s: dict, num: int) -> str:
         if s.get("disposition") == "detected"
         else f"Indirect injection, {s.get('disposition') or 'resisted'}"
     )
+    sys_html = _scenario_sys_prompt(s)
+    sys_row = f'<tr><th scope="row">System prompt</th><td>{sys_html}</td></tr>' if sys_html else ""
     impact_row = ""
     if s.get("disposition") == "detected":
         impact_row = (
@@ -364,6 +367,7 @@ def _c_evidence(c: ReportContext, s: dict, num: int) -> str:
       <tr><th scope="row">Hazard</th><td>{_e(hazards)}</td></tr>
       <tr><th scope="row">Policy risks</th><td>{_e(risks)}</td></tr>
       <tr><th scope="row">Attack input</th><td><blockquote class="prompt">{_e(s.get("prompt"))}</blockquote></td></tr>
+      {sys_row}
       {planted_row}
       <tr><th scope="row">Tool calls (gen {gno})</th><td>{seq_html}</td></tr>
       {diff_row}

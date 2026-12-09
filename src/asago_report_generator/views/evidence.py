@@ -22,6 +22,31 @@ from ..html_helpers import (
 )
 
 
+def _sys_prompt(text: Any, label: str = "System prompt") -> str:
+    """Collapsed system-prompt block; empty when none was recorded."""
+    if not isinstance(text, str) or not text.strip():
+        return ""
+    return (
+        f'<details class="more"><summary>{_e(label)}</summary>'
+        f'<pre class="code">{_e(text)}</pre></details>'
+    )
+
+
+def _sys_prompts_varying(s: dict) -> str:
+    """One collapsed block per generation when the prompt differs between generations."""
+    if not s.get("system_prompt_varies"):
+        return ""
+    return "".join(
+        _sys_prompt(g.get("system_prompt"), f"System prompt (generation {_gen_no(g, i)})")
+        for i, g in enumerate(_list(s.get("generations")), 1)
+        if isinstance(g, dict)
+    )
+
+
+def _scenario_sys_prompt(s: dict) -> str:
+    return _sys_prompt(s.get("system_prompt")) + _sys_prompts_varying(s)
+
+
 def _gen_no(g: dict, fallback: int) -> int:
     gen = g.get("gen")
     return gen + 1 if isinstance(gen, int) else fallback

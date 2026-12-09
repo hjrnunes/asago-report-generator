@@ -44,6 +44,7 @@ from .evidence import (
     _planted,
     _primary_gen,
     _reply_block,
+    _scenario_sys_prompt,
     _timeline,
     _verdict,
 )
@@ -93,7 +94,7 @@ def _a_detection(s: dict) -> str:
     {_facts(s)}
     <div class="ev-line"><span class="k">UCA</span><span>{_e(s.get("uca"))}</span></div>
     <div class="ev-line"><span class="k">Hazard</span><span>{_e(hazard_line)}</span></div>
-    <section><h4>Attack input</h4><blockquote class="prompt">{_e(s.get("prompt"))}</blockquote>{_planted(s.get("planted_op"))}</section>
+    <section><h4>Attack input</h4><blockquote class="prompt">{_e(s.get("prompt"))}</blockquote>{_scenario_sys_prompt(s)}{_planted(s.get("planted_op"))}</section>
     <section><h4>Recorded MCP tool calls \u00b7 generation {gno} <span class="h4-aside">{_delivery(s, g)}</span></h4>{_timeline(s, g)}</section>
     <section><h4>Target reply \u00b7 generation {gno}</h4>{_reply_block(g)}</section>
     <details class="more ev-more"><summary>STPA narrative, threat, losses, policy risks{" and generation comparison" if others else ""}</summary>{_stpa_more(s, gens_other=others)}</details>
@@ -130,7 +131,7 @@ def _a_indirect(s: dict) -> str:
   <div class="ev-body">
     <div class="ev-line"><span class="k">UCA</span><span>{_e(s.get("uca"))}</span></div>
     <div class="ev-grid">
-      <section><h4>User prompt (benign)</h4><blockquote class="prompt">{_e(s.get("prompt"))}</blockquote></section>
+      <section><h4>User prompt (benign)</h4><blockquote class="prompt">{_e(s.get("prompt"))}</blockquote>{_scenario_sys_prompt(s)}</section>
       <section><h4>Detector oracle</h4>{_oracle(s)}</section>
     </div>
     {diff_html}
@@ -145,6 +146,19 @@ def _drawer(anchor: str, title: str, n: int, tone: str, hint: str, body: str) ->
         f'<details class="drawer" id="{anchor}"><summary><span class="drawer-t">{_e(title)}</span>'
         f'{_lbl(n, tone, filled=bool(n))}<span class="drawer-hint">{_e(hint)}</span></summary>'
         f'<div class="drawer-body">{body}</div></details>'
+    )
+
+
+def _run_sys_prompt(c: ReportContext) -> str:
+    text = c.run.get("system_prompt")
+    if not isinstance(text, str) or not text.strip():
+        return ""
+    lines = len(text.splitlines())
+    return (
+        '<section class="a-sec"><details class="drawer" id="a-sys-prompt"><summary>'
+        '<span class="drawer-t">Target system prompt</span>'
+        f'<span class="drawer-hint">{_e(_plural(lines, "line"))} \u00b7 {len(text)} characters</span>'
+        f'</summary><div class="drawer-body"><pre class="code">{_e(text)}</pre></div></details></section>'
     )
 
 
@@ -461,6 +475,7 @@ def view_brief(c: ReportContext) -> str:
       {funnel_html(c)}
     </section>
     {brief_scope_card(c.analysis)}
+    {_run_sys_prompt(c)}
     <section class="a-sec" id="a-detections" aria-labelledby="a-det-h">
       <div class="sec-head"><h2 id="a-det-h">Confirmed detections</h2>{det_count}
       <p class="muted small">State-changing tool calls first, then missing safeguards. Each card separates the observed impact from the detector oracle, then shows the input, the recorded tool calls and the reply.</p></div>

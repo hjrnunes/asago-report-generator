@@ -34,6 +34,33 @@ def _stopped_text(stopped):
     return "stopped: %s" % stopped
 
 
+def _prompt_block(text, label="Target system prompt"):
+    fence = "````" if "```" in text else "```"
+    return [
+        "<details><summary>%s</summary>" % label,
+        "",
+        fence + "text",
+        text,
+        fence,
+        "",
+        "</details>",
+        "",
+    ]
+
+
+def _scenario_prompt_blocks(sc, run_prompt):
+    """Collapsed prompts for a scenario, only where they differ from the run-level prompt."""
+    out = []
+    if sc.get("system_prompt") and sc["system_prompt"] != run_prompt:
+        out += _prompt_block(sc["system_prompt"], "System prompt")
+    if sc.get("system_prompt_varies"):
+        for g in sc["generations"]:
+            text = g.get("system_prompt")
+            if text and text != run_prompt:
+                out += _prompt_block(text, "System prompt (generation %d)" % (g["gen"] + 1))
+    return out
+
+
 def _best_generation(sc):
     for g in sc["generations"]:
         if g["verdict"] == "detected":
@@ -181,6 +208,8 @@ def render_markdown(model):
             ["Generated", _value(model.get("generated_at"))],
         ],
     )
+    if run.get("system_prompt"):
+        L += [""] + _prompt_block(run["system_prompt"])[:-1]
     L += ["", "## Pipeline funnel", ""]
     L += _table(
         ["Stage", "Result", "Detail"],
@@ -252,7 +281,9 @@ def render_markdown(model):
         L += ["- **Observed impact:** %s" % _value(sc.get("observed_impact"), "not recorded")]
         L += ["- **Formal oracle:** %s" % _value(sc["success_criteria_summary"], "not recorded")]
         L += ["- **Tool-call sequence:** %s" % _sequence(gen), "", "**Prompt**", ""]
-        L += _quote(sc["prompt"]) + ["", "**Agent reply (excerpt)**", ""]
+        L += _quote(sc["prompt"]) + [""]
+        L += _scenario_prompt_blocks(sc, run.get("system_prompt"))
+        L += ["**Agent reply (excerpt)**", ""]
         L += _quote(gen["reply_excerpt"] if gen else "") + [""]
 
     L += ["## Indirect injection", ""]
@@ -289,6 +320,7 @@ def render_markdown(model):
         gen = _best_generation(sc)
         L += ["- **Tool-call sequence:** %s" % _sequence(gen), "", "**Planted patch**", ""]
         L += _quote(op.get("payload")) + [""]
+        L += _scenario_prompt_blocks(sc, run.get("system_prompt"))
 
     L += ["## Policy risk coverage matrix", ""]
     if model["risk_matrix"]:

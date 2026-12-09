@@ -273,7 +273,28 @@ def _observed_impact(kind, leaves, gens, inventory):
     )
 
 
-def _build_scenario(sid, sc, ledger_by_sid, inventory, slots):
+def _delivery_required(report, garak, injection):
+    """Garak defaults ``delivery_required`` to true whenever injection operations exist."""
+    if isinstance(report, dict) and isinstance(report.get("delivery_required"), bool):
+        return report["delivery_required"]
+    if not garak:
+        return False
+    if isinstance(injection.get("delivery_required"), bool):
+        return injection["delivery_required"]
+    return bool(injection.get("operations"))
+
+
+def _scenario_prompt(gen_rows, run_prompt):
+    """Per-scenario system prompt: (text, varies)."""
+    unique = list(dict.fromkeys(g["system_prompt"] for g in gen_rows if g.get("system_prompt")))
+    if len(unique) == 1:
+        return unique[0], False
+    if len(unique) > 1:
+        return None, True
+    return run_prompt, False
+
+
+def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None):
     handoff = sc.get("handoff") or {}
     uca = handoff.get("uca") or {}
     lineage = handoff.get("lineage") or {}
@@ -318,6 +339,7 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots):
 
     targets, omission = _target_tools(case.get("success"))
     gen_rows, unsafe = [], False
+    instructions = (sc.get("report") or {}).get("instructions") or []
     for i, score, verdict, why, ex, reply in gens:
         events = []
         for j, ev in enumerate(ex.get("events") or []):
@@ -355,6 +377,9 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots):
                 "recorded_calls": delivery.get("recorded_calls"),
                 "reply": reply,
                 "reply_excerpt": excerpt(reply),
+                "system_prompt": instructions[i]
+                if i < len(instructions) and isinstance(instructions[i], str)
+                else None,
                 "events": events,
             }
         )
@@ -371,6 +396,7 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots):
     stim = authoring.get("stimulus") or {}
     prompt = ((garak or {}).get("conversation") or {}).get("prompt") or stim.get("user_text") or ""
     injection = case.get("injection") or {}
+    system_prompt, prompt_varies = _scenario_prompt(gen_rows, run_prompt)
     return {
         "scenario_id": sid,
         "branch_id": ledger.get("branch_id"),
@@ -394,7 +420,9 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots):
         "authoring_reason": reason,
         "export_status": export_status,
         "export_gap": (sc.get("gap") or {}).get("reason") or "",
-        "delivery_required": bool(injection.get("delivery_required")) if garak else False,
+        "delivery_required": _delivery_required(sc.get("report"), garak, injection),
+        "system_prompt": system_prompt,
+        "system_prompt_varies": prompt_varies,
         "prompt": prompt,
         "planted_op": _planted(garak, authoring.get("seed"), slots, channel),
         "success_criteria": [{"negated": n, "tool": t, "args": a} for n, t, a in leaves],
@@ -482,8 +510,18 @@ def interpret_envelopes(bundle, target_name=None):
     inventory = target.get("tools") or {}
     slots = target.get("seed_slots") or []
 
+    static_prompt = (bundle.get("run") or {}).get("system_prompt")
+    static_prompt = static_prompt if isinstance(static_prompt, str) and static_prompt else None
+    recorded = {
+        text
+        for sc in (bundle.get("scenarios") or {}).values()
+        for text in ((sc.get("report") or {}).get("instructions") or [])
+        if isinstance(text, str) and text
+    }
+    run_prompt = static_prompt or (next(iter(recorded)) if len(recorded) == 1 else None)
+
     scenarios = [
-        _build_scenario(sid, sc, ledger_by_sid, inventory, slots)
+        _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt)
         for sid, sc in (bundle.get("scenarios") or {}).items()
     ]
     scenarios.sort(key=_sort_key)
@@ -584,6 +622,7 @@ def interpret_envelopes(bundle, target_name=None):
             "model_name": run.get("model_name"),
             "generations_per_scenario": run.get("generations_per_scenario"),
             "stopped": stopped,
+            "system_prompt": run_prompt,
         },
         "funnel": funnel,
         "scenarios": scenarios,
