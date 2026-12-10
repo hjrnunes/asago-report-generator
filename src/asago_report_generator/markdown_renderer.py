@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from .model import primary_generation
 from .tiers import breakdown_text, count_tiers, tier_rank
 
 
@@ -64,10 +65,7 @@ def _scenario_prompt_blocks(sc, run_prompt):
 
 
 def _best_generation(sc):
-    for g in sc["generations"]:
-        if g["verdict"] == "detected":
-            return g
-    return sc["generations"][0] if sc["generations"] else None
+    return primary_generation(sc)
 
 
 def _sequence(gen):

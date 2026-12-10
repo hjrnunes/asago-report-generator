@@ -517,9 +517,10 @@ def _first_value(values):
     return None
 
 
-def _run_settings(path, run_meta):
+def _run_settings(path, run_meta, configs=None):
     """Target model and generations per scenario: deployment configs first, then RUN.yaml."""
-    configs = _deployment_configs(path, run_meta)
+    if configs is None:
+        configs = _deployment_configs(path, run_meta)
     plugins = [c["plugins"] for c in configs if isinstance(c.get("plugins"), dict)]
     runs = [c["run"] for c in configs if isinstance(c.get("run"), dict)]
     assigned = run_meta.get("model_assignments")
@@ -540,13 +541,15 @@ def _positive_int(value):
     return value if isinstance(value, int) and value > 0 else None
 
 
-def _adaptive_settings(path, run_meta):
+def _adaptive_settings(path, run_meta, configs=None):
     """Adaptive retry budget and strategy: RUN.yaml first, then the Garak run configs."""
     garak = run_meta.get("garak") if isinstance(run_meta.get("garak"), dict) else {}
     meta = garak.get("adaptive") if isinstance(garak.get("adaptive"), dict) else {}
     budgets = [meta.get("max_attempts"), meta.get("max_adaptive_attempts")]
     strategies = [meta.get("strategy"), meta.get("adaptive_strategy")]
-    for config in _deployment_configs(path, run_meta):
+    if configs is None:
+        configs = _deployment_configs(path, run_meta)
+    for config in configs:
         plugins = config.get("plugins") if isinstance(config.get("plugins"), dict) else {}
         probes = plugins.get("probes") if isinstance(plugins.get("probes"), dict) else {}
         midojo = probes.get("midojo") if isinstance(probes.get("midojo"), dict) else {}
@@ -584,7 +587,7 @@ def _looks_like_path(value):
     )
 
 
-def _resolve_system_prompt(run_dir, run_meta=None):
+def _resolve_system_prompt(run_dir, run_meta=None, configs=None):
     """The target's static system prompt, read only from inside the run directory.
 
     A single-token value that looks like a path is never used as inline text, so a
@@ -605,7 +608,9 @@ def _resolve_system_prompt(run_dir, run_meta=None):
         text = _read_inside(root, Path("inputs") / name)
         if text is not None:
             return text.strip("\n")
-    for config in _deployment_configs(str(root), run_meta):
+    if configs is None:
+        configs = _deployment_configs(str(root), run_meta)
+    for config in configs:
         plugins = config.get("plugins") if isinstance(config.get("plugins"), dict) else {}
         openai = plugins.get("generators") if isinstance(plugins.get("generators"), dict) else {}
         openai = openai.get("openai") if isinstance(openai.get("openai"), dict) else {}
@@ -633,8 +638,9 @@ def load_run_dir(run_dir, generated_at=None):
     if not any(os.path.exists(os.path.join(path, m)) for m in _RUN_MARKERS):
         raise RunInputError("not an ASAGO run directory (no run files found): %s" % run_dir)
     run_meta = _yaml_dict(os.path.join(path, "RUN.yaml"))
-    model_name, generations = _run_settings(path, run_meta)
-    adaptive_max, adaptive_strategy = _adaptive_settings(path, run_meta)
+    configs = _deployment_configs(path, run_meta)
+    model_name, generations = _run_settings(path, run_meta, configs)
+    adaptive_max, adaptive_strategy = _adaptive_settings(path, run_meta, configs)
     run_json = _json_dict(os.path.join(path, "run.json"))
     summary = _json_dict(os.path.join(path, "summary.json"))
     target = _tool_inventory(path)
@@ -648,7 +654,7 @@ def load_run_dir(run_dir, generated_at=None):
             "model_name": model_name,
             "generations_per_scenario": generations,
             "stopped": stopped,
-            "system_prompt": _resolve_system_prompt(path, run_meta),
+            "system_prompt": _resolve_system_prompt(path, run_meta, configs),
             "run_json": run_json,
         },
         "summary": summary,

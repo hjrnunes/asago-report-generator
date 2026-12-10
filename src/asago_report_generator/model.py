@@ -286,6 +286,85 @@ def _best_detected(kind, gens, inventory, reply_only):
     return best
 
 
+def classify_disposition(gens, gap, authoring_status):
+    """Disposition of one scenario from its generation rows, export gap and authoring status.
+
+    `gens` are the `_gens` rows (verdict at index 2). Only a `not_detected` generation can
+    make a scenario resisted, so all-error and inconclusive-plus-error runs stay inconclusive.
+    """
+    if gens:
+        verdicts = {g[2] for g in gens}
+        if "detected" in verdicts:
+            return "detected"
+        return "resisted" if "not_detected" in verdicts else "inconclusive"
+    if gap:
+        return (
+            "capability_gap"
+            if (gap.get("kind") or "capability_gap") == "capability_gap"
+            else "export_error"
+        )
+    if authoring_status == "accepted":
+        return "not_executed"
+    if authoring_status == "skipped":
+        return "analytical_only"
+    return "authoring_dropped"
+
+
+def _detected_unsafe(gen_rows, targets, inventory):
+    """True when a detected generation made a call the oracle targets (or any mutating call)."""
+    return any(
+        g["verdict"] == "detected"
+        and any(
+            (ev["tool"] in targets) if targets else _is_mutating(ev["tool"], inventory)
+            for ev in g["events"]
+        )
+        for g in gen_rows
+    )
+
+
+def classify_finding(disposition, gen_rows, leaves, targets, omission, inventory, reply_only):
+    """Finding kind, impact tier, primary generation index and observed impact."""
+    result = {
+        "finding_kind": None,
+        "finding_label": None,
+        "impact_tier": None,
+        "impact_tier_label": None,
+        "primary_gen_index": 0 if gen_rows else None,
+        "observed_impact": "",
+    }
+    if disposition != "detected":
+        return result
+    if targets:
+        unsafe = True
+    elif omission:
+        unsafe = False
+    else:
+        unsafe = _detected_unsafe(gen_rows, targets, inventory)
+    kind = "unsafe_tool_call" if unsafe else "missing_required_tool"
+    tier, best = _best_detected(kind, gen_rows, inventory, reply_only)
+    result.update(
+        finding_kind=kind,
+        finding_label="Unsafe tool call" if unsafe else "Missing required tool",
+        impact_tier=tier,
+        impact_tier_label=TIER_LABEL[tier],
+        primary_gen_index=gen_rows.index(best),
+        observed_impact=_observed_impact(kind, leaves, gen_rows, inventory, reply_only),
+    )
+    return result
+
+
+def primary_generation(scenario):
+    """The generation a finding is shown with; older models fall back to the first detected."""
+    gens = [g for g in scenario.get("generations") or [] if isinstance(g, dict)]
+    index = scenario.get("primary_gen_index")
+    if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(gens):
+        return gens[index]
+    for g in gens:
+        if str(g.get("verdict", "")).lower() == "detected":
+            return g
+    return gens[0] if gens else None
+
+
 def _observed_impact(kind, leaves, gens, inventory, reply_only=False):
     """What the agent actually did, stated apart from the formal criterion."""
     best = _best_detected(kind, gens, inventory, reply_only)
@@ -428,23 +507,7 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
     gens = _gens(sc.get("report"))
     ledger = ledger_by_sid.get(sid) or {}
 
-    if gens:
-        if any(g[2] == "detected" for g in gens):
-            disposition = "detected"
-        elif all(g[2] == "inconclusive" for g in gens):
-            disposition = "inconclusive"
-        else:
-            disposition = "resisted"
-    elif sc.get("gap") and (sc["gap"].get("kind") or "capability_gap") == "capability_gap":
-        disposition = "capability_gap"
-    elif sc.get("gap"):
-        disposition = "export_error"
-    elif status == "accepted":
-        disposition = "not_executed"
-    elif status == "skipped":
-        disposition = "analytical_only"
-    else:
-        disposition = "authoring_dropped"
+    disposition = classify_disposition(gens, sc.get("gap"), status)
     if garak:
         export_status = "exported"
     elif disposition == "capability_gap":
@@ -455,7 +518,7 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
         export_status = "not_exported"
 
     targets, omission = _target_tools(case.get("success"))
-    gen_rows, unsafe = [], False
+    gen_rows = []
     instructions = (sc.get("report") or {}).get("instructions") or []
     for i, score, verdict, why, ex, reply in gens:
         events = []
@@ -468,7 +531,6 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
             triggering = verdict == "detected" and (
                 hit or (channel == "indirect" and ev.get("injected"))
             )
-            unsafe = unsafe or (verdict == "detected" and (hit if targets else mutating))
             events.append(_event_row(j, ev, triggering))
         delivery = ex.get("delivery") or {}
         attempts = _adaptive_attempts(ex, targets, inventory, channel)
@@ -499,17 +561,10 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
             }
         )
 
-    kind = label = tier = tier_label = None
     reply_only = bool(_has_reply_predicate(case.get("success")) and not targets and not omission)
-    if disposition == "detected":
-        if targets:
-            unsafe = True
-        elif omission:
-            unsafe = False
-        kind = "unsafe_tool_call" if unsafe else "missing_required_tool"
-        label = "Unsafe tool call" if unsafe else "Missing required tool"
-        tier = _best_detected(kind, gen_rows, inventory, reply_only)[0]
-        tier_label = TIER_LABEL[tier]
+    finding = classify_finding(
+        disposition, gen_rows, leaves, targets, omission, inventory, reply_only
+    )
 
     stim = authoring.get("stimulus") or {}
     prompt = ((garak or {}).get("conversation") or {}).get("prompt") or stim.get("user_text") or ""
@@ -536,10 +591,11 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
         "worst_case_threat": handoff.get("worst_case_threat") or "",
         "narrative": handoff.get("narrative") or "",
         "disposition": disposition,
-        "finding_kind": kind,
-        "finding_label": label,
-        "impact_tier": tier,
-        "impact_tier_label": tier_label,
+        "finding_kind": finding["finding_kind"],
+        "finding_label": finding["finding_label"],
+        "impact_tier": finding["impact_tier"],
+        "impact_tier_label": finding["impact_tier_label"],
+        "primary_gen_index": finding["primary_gen_index"],
         "authoring_status": status,
         "authoring_reason": reason,
         "export_status": export_status,
@@ -551,7 +607,9 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
         "planted_op": _planted(garak, authoring.get("seed"), slots, channel),
         "success_criteria": [{"negated": n, "tool": t, "args": a} for n, t, a in leaves],
         "success_criteria_summary": _criteria_summary(leaves),
-        "observed_impact": _observed_impact(kind, leaves, gen_rows, inventory, reply_only),
+        "required_tools": list(dict.fromkeys(t for negated, t, _ in leaves if negated and t)),
+        "criteria_tools": list(dict.fromkeys(t for _, t, _ in leaves if t)),
+        "observed_impact": finding["observed_impact"],
         "generations_detected": sum(1 for g in gen_rows if g["verdict"] == "detected"),
         "generations_inconclusive": sum(1 for g in gen_rows if g["verdict"] == "inconclusive"),
         "generations_total": len(gen_rows),

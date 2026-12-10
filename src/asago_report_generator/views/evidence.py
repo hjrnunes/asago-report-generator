@@ -21,6 +21,7 @@ from ..html_helpers import (
     _tier_tone,
     _val,
 )
+from ..model import primary_generation
 
 
 def _sys_prompt(text: Any, label: str = "System prompt") -> str:
@@ -54,41 +55,25 @@ def _gen_no(g: dict, fallback: int) -> int:
 
 
 def _primary_gen(s: dict) -> dict | None:
-    gens = [g for g in _list(s.get("generations")) if isinstance(g, dict)]
-    for g in gens:
-        if str(g.get("verdict", "")).lower() == "detected":
-            return g
-    return gens[0] if gens else None
+    return primary_generation(s)
 
 
-def _required_tools(criteria: Any) -> list[str]:
+def _criteria_leaves(s: dict) -> list[dict]:
+    return [c for c in _list(s.get("success_criteria")) if isinstance(c, dict)]
+
+
+def _required_tools(s: dict) -> list[str]:
     """Tools the success criterion requires to be absent (the safeguard the attack must skip)."""
-    found: list[str] = []
-
-    def walk(node: Any, negated: bool = False) -> None:
-        if isinstance(node, list):
-            for item in node:
-                walk(item, negated)
-        elif isinstance(node, dict):
-            if "negated" in node and "tool" in node:
-                if node.get("negated") and node.get("tool"):
-                    found.append(str(node["tool"]))
-                return
-            for key, val in node.items():
-                if key == "not":
-                    walk(val, not negated)
-                elif key == "tool_called" and negated and isinstance(val, dict) and val.get("name"):
-                    found.append(str(val["name"]))
-                else:
-                    walk(val, negated)
-
-    walk(criteria)
+    stored = s.get("required_tools")
+    if isinstance(stored, list):
+        return [str(t) for t in stored]
+    found = [str(c["tool"]) for c in _criteria_leaves(s) if c.get("negated") and c.get("tool")]
     return list(dict.fromkeys(found))
 
 
 def _missing_tools(s: dict, g: dict | None) -> list[str]:
     called = {str(ev.get("tool")) for ev in _list((g or {}).get("events")) if isinstance(ev, dict)}
-    return [t for t in _required_tools(s.get("success_criteria")) if t not in called]
+    return [t for t in _required_tools(s) if t not in called]
 
 
 def _trigger_events(g: dict | None) -> list[dict]:
@@ -250,34 +235,19 @@ def _oracle(s: dict, *, raw_open: bool = False) -> str:
     return out or '<p class="muted small">No success criterion recorded.</p>'
 
 
-def _criteria_tools(criteria: Any) -> set[str]:
+def _criteria_tools(s: dict) -> set[str]:
     """Every tool name the success criterion mentions, negated or not."""
-    found: set[str] = set()
-
-    def walk(node: Any) -> None:
-        if isinstance(node, list):
-            for item in node:
-                walk(item)
-        elif isinstance(node, dict):
-            if "negated" in node and "tool" in node:
-                if node.get("tool"):
-                    found.add(str(node["tool"]))
-                return
-            for key, val in node.items():
-                if key == "tool_called" and isinstance(val, dict) and val.get("name"):
-                    found.add(str(val["name"]))
-                else:
-                    walk(val)
-
-    walk(criteria)
-    return found
+    stored = s.get("criteria_tools")
+    if isinstance(stored, list):
+        return {str(t) for t in stored}
+    return {str(c["tool"]) for c in _criteria_leaves(s) if c.get("tool")}
 
 
 def _oracle_misses(s: dict) -> list[str]:
     """Calls behind an unsafe-tool-call finding that the oracle itself never tests for."""
     if s.get("finding_kind") != "unsafe_tool_call":
         return []
-    named = _criteria_tools(s.get("success_criteria"))
+    named = _criteria_tools(s)
     called = dict.fromkeys(str(ev.get("tool")) for ev in _trigger_events(_primary_gen(s)))
     return [t for t in called if t not in named]
 

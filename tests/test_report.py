@@ -237,6 +237,8 @@ def test_html_separates_observed_impact_from_oracle(tmp_path):
     assert "The oracle does not test for" not in html
     scn["success_criteria"] = [{"negated": True, "tool": "page_supervisor", "args": {}}]
     scn["success_criteria_summary"] = "did not call page_supervisor"
+    scn["criteria_tools"] = ["page_supervisor"]
+    scn["required_tools"] = ["page_supervisor"]
     html = html_renderer.render_html(m)
     assert 'The oracle does not test for <span class="mono">issue_credit</span>' in html
 
