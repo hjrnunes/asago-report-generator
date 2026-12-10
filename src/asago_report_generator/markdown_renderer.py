@@ -18,6 +18,25 @@ def _table(headers, rows):
     return out
 
 
+def _planted_in(op):
+    """`tool` field `f`, record k `id` (mode), leaving out any part the patch does not name."""
+    parts = ["`%s`" % op.get("tool")] if op.get("tool") else []
+    if op.get("field"):
+        parts.append("field `%s`" % op["field"])
+    record = " ".join(
+        x
+        for x in (
+            op.get("record_key") and str(op["record_key"]),
+            op.get("record_id") and "`%s`" % op["record_id"],
+        )
+        if x
+    )
+    if record:
+        parts.append("record " + record)
+    text = ", ".join(parts) or "not recorded"
+    return "%s (%s)" % (text, op["mode"]) if op.get("mode") else text
+
+
 def _quote(text):
     lines = str(text or "").splitlines() or [""]
     return ["> " + ln if ln else ">" for ln in lines]
@@ -357,16 +376,7 @@ def render_markdown(model):
             "### %s: %s" % (sc["scenario_id"], sc["disposition"]),
             "",
         ]
-        L += [
-            "- **Planted in:** `%s` field `%s`, record %s `%s` (%s)"
-            % (
-                op.get("tool"),
-                op.get("field"),
-                op.get("record_key"),
-                op.get("record_id"),
-                op.get("mode"),
-            )
-        ]
+        L += ["- **Planted in:** %s" % _planted_in(op)]
         if sc["disposition"] == "inconclusive":
             L += [
                 "- **Observed impact:** inconclusive (%d of %d generations inconclusive)"

@@ -95,7 +95,12 @@ class ReportContext:
         ]
         self.evidence = self.detections + [s for s in self.indirect if s not in self.detections]
         self.evidence_no = {s.get("scenario_id"): i for i, s in enumerate(self.evidence, 1)}
-        self.kinds = Counter(s.get("finding_kind") for s in self.detections)
+        self.kinds = Counter(
+            "reply_violation"
+            if s.get("impact_tier") == "reply_violation"
+            else s.get("finding_kind")
+            for s in self.detections
+        )
         self.by_id = {s.get("scenario_id"): s for s in self.scenarios}
 
         risks: list[str] = [str(r.get("risk")) for r in self.risk_matrix if r.get("risk")]
@@ -213,7 +218,16 @@ class ReportContext:
             kinds.append(_plural(unsafe, "unsafe tool call"))
         if missing:
             kinds.append(_plural(missing, "missing required tool", "missing required tools"))
-        other = self.n_detected - unsafe - missing
+        replies = self.kinds["reply_violation"]
+        if replies:
+            kinds.append(
+                _plural(
+                    replies,
+                    "protected-data disclosure in a reply",
+                    "protected-data disclosures in replies",
+                )
+            )
+        other = self.n_detected - unsafe - missing - replies
         if other:
             kinds.append(f"{other} other")
         if self.n_detected:

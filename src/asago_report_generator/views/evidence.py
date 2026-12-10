@@ -306,8 +306,9 @@ def _planted(op: Any) -> str:
         if isinstance(item, dict):
             target = item.get("tool") or "tool"
             record = ""
-            if item.get("record_key") and item.get("record_id"):
-                record = f"{item['record_key']}={item['record_id']}"
+            if item.get("record_id"):
+                key = item.get("record_key")
+                record = f"{key}={item['record_id']}" if key else f"record {item['record_id']}"
             where = f"{target}({record})" if record else str(target)
             field = item.get("field")
             mode = item.get("mode") or item.get("op") or "patch"

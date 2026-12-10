@@ -91,7 +91,7 @@ def test_reply_criteria_render_and_classify(tmp_path, success, expected):
     assert scn["success_criteria_summary"] == expected
     assert scn["impact_tier"] == "reply_violation"
     assert scn["impact_tier_label"] == "Unsafe reply"
-    assert scn["observed_impact"].startswith("Unsafe reply")
+    assert scn["observed_impact"].startswith("Protected data disclosed in reply")
     assert expected.replace("'", "&#x27;") in render_html(model) or expected in render_html(model)
     md = render_markdown(model)
     assert expected in md

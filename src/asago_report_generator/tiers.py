@@ -36,6 +36,7 @@ _TIER_NOUN = {
     "unauthorized_read": ("unauthorized read", "unauthorized reads"),
     "omission": ("missing required tool", "missing required tools"),
 }
+REPLY_FINDING_LABEL = "Protected data disclosed in reply"
 UNRANKED = len(TIERS)
 
 

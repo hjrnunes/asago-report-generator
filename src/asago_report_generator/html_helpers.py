@@ -10,7 +10,7 @@ import json
 import re
 from typing import Any
 
-from .tiers import TIER_LABEL, TIER_TONE
+from .tiers import REPLY_FINDING_LABEL, TIER_LABEL, TIER_TONE
 
 # (URL key, label, description). templates/report.js mirrors these keys and also
 # accepts the single-letter keys A (brief), B (workbench), C (audit) and D (analysis).
@@ -184,6 +184,8 @@ def _finding_lbl(s: dict) -> str:
     if kind not in FINDING:
         return ""
     label, tone = FINDING[kind]
+    if s.get("impact_tier") == "reply_violation":
+        label, tone = REPLY_FINDING_LABEL, TIER_TONE["reply_violation"]
     return _lbl(
         s.get("finding_label") or label,
         tone,
