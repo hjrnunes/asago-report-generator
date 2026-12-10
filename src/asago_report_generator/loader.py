@@ -14,6 +14,7 @@ import json
 import os
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 from . import miniyaml
 
@@ -488,24 +489,47 @@ def display_name(raw):
     return " ".join(w[:1].upper() + w[1:] for w in words if w)
 
 
+class DeploymentConfigs(NamedTuple):
+    """Garak configs split by origin: static deployment files and per-scenario executed runs."""
+
+    static: list
+    executed: list
+
+    @property
+    def all(self):
+        return self.static + self.executed
+
+
+def _as_configs(configs):
+    return configs.all if isinstance(configs, DeploymentConfigs) else configs
+
+
 def _deployment_configs(path, run_meta):
-    """Garak deployment configs a run may carry, most authoritative first."""
+    """Garak configs a run may carry, each file read once.
+
+    Static deployment files come first, then the executed per-scenario `run.yaml` files.
+    """
     garak = run_meta.get("garak") if isinstance(run_meta.get("garak"), dict) else {}
     declared = garak.get("deployment")
-    candidates = [os.path.join(path, "garak-deployment.yaml")]
+    static_paths = [os.path.join(path, "garak-deployment.yaml")]
     if isinstance(declared, str) and declared.strip():
-        candidates.append(os.path.normpath(os.path.join(path, declared.strip())))
-    candidates.append(os.path.join(path, "inputs", "garak", "garak-deployment.yaml"))
+        static_paths.append(os.path.normpath(os.path.join(path, declared.strip())))
+    static_paths.append(os.path.join(path, "inputs", "garak", "garak-deployment.yaml"))
+    executed_paths = []
     for stage in ("06-execute", "06-garak-reports"):
-        candidates.extend(sorted(glob.glob(os.path.join(path, stage, "*", "run.yaml"))))
+        executed_paths.extend(sorted(glob.glob(os.path.join(path, stage, "*", "run.yaml"))))
     root = os.path.realpath(path)
-    configs = []
-    for c in candidates:
-        if os.path.commonpath([root, os.path.realpath(c)]) == root:
-            data = _yaml_dict(c)
-            if data:
-                configs.append(data)
-    return configs
+
+    def read(paths):
+        found = []
+        for c in paths:
+            if os.path.commonpath([root, os.path.realpath(c)]) == root:
+                data = _yaml_dict(c)
+                if data:
+                    found.append(data)
+        return found
+
+    return DeploymentConfigs(read(static_paths), read(executed_paths))
 
 
 def _first_value(values):
@@ -519,8 +543,7 @@ def _first_value(values):
 
 def _run_settings(path, run_meta, configs=None):
     """Target model and generations per scenario: deployment configs first, then RUN.yaml."""
-    if configs is None:
-        configs = _deployment_configs(path, run_meta)
+    configs = _as_configs(_deployment_configs(path, run_meta) if configs is None else configs)
     plugins = [c["plugins"] for c in configs if isinstance(c.get("plugins"), dict)]
     runs = [c["run"] for c in configs if isinstance(c.get("run"), dict)]
     assigned = run_meta.get("model_assignments")
@@ -542,20 +565,34 @@ def _positive_int(value):
 
 
 def _adaptive_settings(path, run_meta, configs=None):
-    """Adaptive retry budget and strategy: RUN.yaml first, then the Garak run configs."""
+    """Adaptive retry budget and strategy, from what actually ran.
+
+    Executed per-scenario run configs win (the first scenario in sorted order that sets a
+    value), because CLI overrides land there and RUN.yaml can be stale. Then RUN.yaml, then
+    the static deployment config.
+    """
     garak = run_meta.get("garak") if isinstance(run_meta.get("garak"), dict) else {}
     meta = garak.get("adaptive") if isinstance(garak.get("adaptive"), dict) else {}
-    budgets = [meta.get("max_attempts"), meta.get("max_adaptive_attempts")]
-    strategies = [meta.get("strategy"), meta.get("adaptive_strategy")]
     if configs is None:
         configs = _deployment_configs(path, run_meta)
-    for config in configs:
+    if not isinstance(configs, DeploymentConfigs):
+        configs = DeploymentConfigs(configs, [])
+    budgets, strategies = [], []
+
+    def collect(config):
         plugins = config.get("plugins") if isinstance(config.get("plugins"), dict) else {}
         probes = plugins.get("probes") if isinstance(plugins.get("probes"), dict) else {}
         midojo = probes.get("midojo") if isinstance(probes.get("midojo"), dict) else {}
         probe = midojo.get("MidojoProbe") if isinstance(midojo.get("MidojoProbe"), dict) else {}
         budgets.append(probe.get("max_adaptive_attempts"))
         strategies.append(probe.get("adaptive_strategy"))
+
+    for config in configs.executed:
+        collect(config)
+    budgets += [meta.get("max_attempts"), meta.get("max_adaptive_attempts")]
+    strategies += [meta.get("strategy"), meta.get("adaptive_strategy")]
+    for config in configs.static:
+        collect(config)
     budget = next((b for b in map(_positive_int, budgets) if b), None)
     strategy = next((str(s).strip() for s in strategies if isinstance(s, str) and s.strip()), None)
     return budget, strategy
@@ -608,8 +645,7 @@ def _resolve_system_prompt(run_dir, run_meta=None, configs=None):
         text = _read_inside(root, Path("inputs") / name)
         if text is not None:
             return text.strip("\n")
-    if configs is None:
-        configs = _deployment_configs(str(root), run_meta)
+    configs = _as_configs(_deployment_configs(str(root), run_meta) if configs is None else configs)
     for config in configs:
         plugins = config.get("plugins") if isinstance(config.get("plugins"), dict) else {}
         openai = plugins.get("generators") if isinstance(plugins.get("generators"), dict) else {}

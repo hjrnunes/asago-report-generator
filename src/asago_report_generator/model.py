@@ -148,7 +148,37 @@ def _has_reply_predicate(cond):
     )
 
 
-def _criteria_summary(leaves):
+def _reply_text(value):
+    """The text a reply predicate looks for; a legacy `{text: ...}` mapping is unwrapped."""
+    if isinstance(value, dict):
+        value = value.get("text", value.get("contains", value))
+    return value if isinstance(value, (str, int, float)) else str(value)
+
+
+def _reply_clauses(cond, negated=False):
+    """Yield one phrase per `output_contains*` predicate, in document order."""
+    if isinstance(cond, list):
+        for c in cond:
+            yield from _reply_clauses(c, negated)
+    elif isinstance(cond, dict):
+        verb = "does NOT contain" if negated else "contains"
+        for key, val in cond.items():
+            if key == "output_contains":
+                yield "reply %s %r" % (verb, str(_reply_text(val)))
+            elif key in ("output_contains_any", "output_contains_all"):
+                items = [str(_reply_text(v)) for v in val] if isinstance(val, list) else []
+                if len(items) == 1:
+                    yield "reply %s %r" % (verb, items[0])
+                elif items:
+                    which = "any" if key.endswith("any") else "all"
+                    yield "reply %s %s of %r" % (verb, which, items)
+            elif key == "not":
+                yield from _reply_clauses(val, not negated)
+            elif key in ("all", "any", "and", "or", "all_of", "any_of"):
+                yield from _reply_clauses(val, negated)
+
+
+def _criteria_summary(leaves, success=None):
     parts = []
     for negated, tool, args in leaves:
         cons = ", ".join(
@@ -156,6 +186,7 @@ def _criteria_summary(leaves):
             for k, v in args.items()
         )
         parts.append("%scalled %s(%s)" % ("NOT " if negated else "", tool, cons))
+    parts.extend(_reply_clauses(success))
     return " AND ".join(parts)
 
 
@@ -606,7 +637,7 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
         "prompt": prompt,
         "planted_op": _planted(garak, authoring.get("seed"), slots, channel),
         "success_criteria": [{"negated": n, "tool": t, "args": a} for n, t, a in leaves],
-        "success_criteria_summary": _criteria_summary(leaves),
+        "success_criteria_summary": _criteria_summary(leaves, case.get("success")),
         "required_tools": list(dict.fromkeys(t for negated, t, _ in leaves if negated and t)),
         "criteria_tools": list(dict.fromkeys(t for _, t, _ in leaves if t)),
         "observed_impact": finding["observed_impact"],
