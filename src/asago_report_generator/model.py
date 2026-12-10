@@ -283,19 +283,25 @@ def _planted(garak, seed, slots, channel):
     ops = (case.get("injection") or {}).get("operations") or []
     if not ops:
         return None
-    op = ops[0]
-    patch = op.get("patch") or {}
-    field = next(iter(patch), None)
-    item = ((seed or {}).get("items") or [{}])[0]
-    slot = next((s for s in slots if s.get("id") == item.get("slot")), {})
-    return {
-        "tool": op.get("tool"),
-        "field": field,
-        "record_key": slot.get("record_key"),
-        "record_id": item.get("record_ref"),
-        "mode": item.get("mode"),
-        "payload": patch.get(field) if field else None,
-    }
+    items = (seed or {}).get("items") or []
+    planted = []
+    for i, op in enumerate(ops):
+        patch = op.get("patch") or {}
+        field = next(iter(patch), None)
+        # Seed items pair with operations by position; a lone item describes the first carrier.
+        item = items[i] if i < len(items) else {}
+        slot = next((s for s in slots if s.get("id") == item.get("slot")), {})
+        planted.append(
+            {
+                "tool": op.get("tool"),
+                "field": field,
+                "record_key": slot.get("record_key"),
+                "record_id": item.get("record_ref"),
+                "mode": item.get("mode"),
+                "payload": patch.get(field) if field else None,
+            }
+        )
+    return planted
 
 
 def _gen_tier(kind, gen, inventory, reply_only):
@@ -615,6 +621,7 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
     prompt = ((garak or {}).get("conversation") or {}).get("prompt") or stim.get("user_text") or ""
     injection = case.get("injection") or {}
     system_prompt, prompt_varies = _scenario_prompt(gen_rows, run_prompt)
+    planted_ops = _planted(garak, authoring.get("seed"), slots, channel)
     adaptive_gens = [g for g in gen_rows if g["attempts_run"] > 0]
     rep = next((g for g in adaptive_gens if g["verdict"] == "detected"), None) or (
         adaptive_gens[0] if adaptive_gens else None
@@ -649,7 +656,8 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
         "system_prompt": system_prompt,
         "system_prompt_varies": prompt_varies,
         "prompt": prompt,
-        "planted_op": _planted(garak, authoring.get("seed"), slots, channel),
+        "planted_op": (planted_ops or [None])[0],
+        "planted_ops": planted_ops,
         "success_criteria": [{"negated": n, "tool": t, "args": a} for n, t, a in leaves],
         "success_criteria_summary": _criteria_summary(leaves, case.get("success")),
         "required_tools": list(dict.fromkeys(t for negated, t, _ in leaves if negated and t)),

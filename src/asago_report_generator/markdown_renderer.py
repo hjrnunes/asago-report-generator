@@ -371,12 +371,12 @@ def render_markdown(model):
     if not indirect:
         L += ["No indirect-injection scenario was executed."]
     for sc in indirect:
-        op = sc["planted_op"] or {}
+        ops = sc.get("planted_ops") or [sc["planted_op"] or {}]
         L += [
             "### %s: %s" % (sc["scenario_id"], sc["disposition"]),
             "",
         ]
-        L += ["- **Planted in:** %s" % _planted_in(op)]
+        L += ["- **Planted in:** %s" % "; ".join(_planted_in(op) for op in ops)]
         if sc["disposition"] == "inconclusive":
             L += [
                 "- **Observed impact:** inconclusive (%d of %d generations inconclusive)"
@@ -392,7 +392,10 @@ def render_markdown(model):
         L += ["- **Formal oracle:** %s" % _value(sc["success_criteria_summary"], "not recorded")]
         gen = _best_generation(sc)
         L += ["- **Tool-call sequence:** %s" % _sequence(gen), "", "**Planted patch**", ""]
-        L += _quote(op.get("payload")) + [""]
+        for op in ops:
+            if len(ops) > 1 and op.get("tool"):
+                L += ["`%s`:" % op["tool"], ""]
+            L += _quote(op.get("payload")) + [""]
         L += _winning_prompt_md(sc, gen)
         L += _scenario_prompt_blocks(sc, run.get("system_prompt"))
         L += _adaptive_trail_md(gen)

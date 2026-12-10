@@ -335,6 +335,11 @@ def _planted(op: Any) -> str:
     return "".join(blocks)
 
 
+def _planted_of(s: Any) -> str:
+    """Every carrier of a scenario; `planted_op` alone covers models built before `planted_ops`."""
+    return _planted(s.get("planted_ops") or s.get("planted_op"))
+
+
 def _diff(original: Any, delivered: Any, highlight: Any = None) -> tuple[str, int]:
     o, n = _as_obj(original), _as_obj(delivered)
     if isinstance(o, dict) and isinstance(n, dict):

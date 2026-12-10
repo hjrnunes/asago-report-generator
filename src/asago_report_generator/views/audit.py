@@ -37,7 +37,7 @@ from .evidence import (
     _miss_note,
     _missing_tools,
     _oracle_misses,
-    _planted,
+    _planted_of,
     _primary_gen,
     _scenario_sys_prompt,
 )
@@ -340,7 +340,7 @@ def _c_evidence(c: ReportContext, s: dict, num: int) -> str:
     planted = s.get("planted_op")
     planted_row = ""
     if planted and not ev:
-        planted_row = f'<tr><th scope="row">Planted patch</th><td>{_planted(planted)}</td></tr>'
+        planted_row = f'<tr><th scope="row">Planted patch</th><td>{_planted_of(s)}</td></tr>'
     hazards = "; ".join(_text_of(h) for h in _list(s.get("hazards")))
     risks = ", ".join(_risk_parts(r)[1] for r in _list(s.get("tested_risks")))
     title = (

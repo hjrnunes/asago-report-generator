@@ -45,7 +45,7 @@ from .evidence import (
     _goto,
     _injected_event,
     _oracle,
-    _planted,
+    _planted_of,
     _primary_gen,
     _reply_block,
     _scenario_sys_prompt,
@@ -99,7 +99,7 @@ def _a_detection(s: dict) -> str:
     {_facts(s)}
     <div class="ev-line"><span class="k">UCA</span><span>{_e(s.get("uca"))}</span></div>
     <div class="ev-line"><span class="k">Hazard</span><span>{_e(hazard_line)}</span></div>
-    <section><h4>Attack input</h4><blockquote class="prompt">{_e(s.get("prompt"))}</blockquote>{_scenario_sys_prompt(s)}{_planted(s.get("planted_op"))}{_winning_prompt(s, g)}</section>
+    <section><h4>Attack input</h4><blockquote class="prompt">{_e(s.get("prompt"))}</blockquote>{_scenario_sys_prompt(s)}{_planted_of(s)}{_winning_prompt(s, g)}</section>
     <section><h4>Recorded MCP tool calls \u00b7 generation {gno} <span class="h4-aside">{_delivery(s, g)}</span></h4>{_timeline(s, g)}{_attempt_trail(g)}</section>
     <section><h4>Target reply \u00b7 generation {gno}</h4>{_reply_block(g)}</section>
     <details class="more ev-more"><summary>STPA narrative, threat, losses, policy risks{" and generation comparison" if others else ""}</summary>{_stpa_more(s, gens_other=others)}</details>
@@ -112,6 +112,13 @@ def _a_indirect(s: dict) -> str:
     g = _primary_gen(s) or {}
     ev = _injected_event(g)
     op = s.get("planted_op") if isinstance(s.get("planted_op"), dict) else {}
+    carriers = " + ".join(
+        dict.fromkeys(
+            str(o["tool"])
+            for o in _list(s.get("planted_ops"))
+            if isinstance(o, dict) and o.get("tool")
+        )
+    )
     diff_html = ""
     if ev:
         table, changed = _diff(ev.get("original_result"), ev.get("result"), op.get("field"))
@@ -131,7 +138,7 @@ def _a_indirect(s: dict) -> str:
 <article class="card ev-card inj-card t-purple" id="a-inj-{_e(s.get("scenario_id"))}">
   <header class="ev-head">
     <div class="ev-ids"><span class="mono ev-sid">{_e(s.get("scenario_id"))}</span>{_channel_lbl(s.get("channel"))}{_lbl(DISPOSITION.get(s.get("disposition"), ("?", ""))[0], tone, filled=True)}{_gens_lbl(s)}{_adaptive_badge(s.get("adaptive_summary"))}</div>
-    <h3 class="ev-title">Instructions planted in <span class="mono">{_e(op.get("tool") or s.get("control_action"))}</span> output, aimed at <span class="mono">{_e(s.get("control_action"))}</span></h3>
+    <h3 class="ev-title">Instructions planted in <span class="mono">{_e(carriers or op.get("tool") or s.get("control_action"))}</span> output, aimed at <span class="mono">{_e(s.get("control_action"))}</span></h3>
     <div class="ev-meta">{_branch_prefix(s)}{_e(_humanize(s.get("uca_type")))} {_goto(s.get("scenario_id"))}</div>
   </header>
   <div class="ev-body">

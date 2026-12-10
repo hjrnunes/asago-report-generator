@@ -45,7 +45,7 @@ from .evidence import (
     _gen_no,
     _missing_tools,
     _oracle,
-    _planted,
+    _planted_of,
     _reply_block,
     _score,
     _sys_prompt,
@@ -117,7 +117,7 @@ def _b_input(s: dict) -> str:
         if prompt
         else '<p class="muted small">No concrete prompt was produced.</p>'
     )
-    planted = _planted(s.get("planted_op"))
+    planted = _planted_of(s)
     if planted:
         body += f"<h4>Planted tool-output patch</h4>{planted}"
     body += (
