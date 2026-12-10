@@ -128,6 +128,16 @@ class ReportContext:
         return str(self.run.get("target_name") or "Target")
 
     @property
+    def adaptive_text(self) -> str:
+        """e.g. 'fresh_retry (up to 3 retries)'; empty when the run was not adaptive."""
+        n = self.run.get("adaptive_max_attempts")
+        if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
+            return ""
+        strategy = str(self.run.get("adaptive_strategy") or "").strip()
+        retries = f"up to {_plural(n, 'retry', 'retries')}"
+        return f"{strategy} ({retries})" if strategy else retries
+
+    @property
     def run_id(self) -> str:
         return str(self.run.get("run_id") or "")
 
@@ -233,6 +243,7 @@ def _meta_dl(c: ReportContext, generated: Any) -> str:
         ("Run", c.run_id),
         ("Target model", c.run.get("model_name")),
         ("Generations / scenario", c.run.get("generations_per_scenario")),
+        ("Adaptive", c.adaptive_text),
         ("Run status", c.status_text),
         ("Report generated", generated),
     ]

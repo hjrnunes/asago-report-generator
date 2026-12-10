@@ -35,6 +35,8 @@ from ..html_helpers import (
 from ..tiers import tier_rank
 from .context import ReportContext, _reason_html, _stop_banner
 from .evidence import (
+    _adaptive_badge,
+    _attempt_trail,
     _chip_tags,
     _delivery,
     _diff,
@@ -48,6 +50,7 @@ from .evidence import (
     _score,
     _sys_prompt,
     _verdict,
+    _winning_prompt,
 )
 from .stpa import lineage_html
 
@@ -162,11 +165,12 @@ def _b_gen(s: dict, g: dict, idx: int) -> str:
     inconclusive = g.get("inconclusive_reason")
     return (
         f'<div class="gen t-{vtone}"><div class="gen-head"><b>Generation {_gen_no(g, idx)}</b> '
-        f'{_lbl(vlabel, vtone, filled=vtone == "red")} <span class="small muted">score {_score(g)}</span> {_delivery(s, g)}</div>'
+        f'{_lbl(vlabel, vtone, filled=vtone == "red")} <span class="small muted">score {_score(g)}</span> {_delivery(s, g)}{_adaptive_badge(g.get("adaptive_summary"))}</div>'
         f"{'<p class=small>Inconclusive: ' + _e(inconclusive) + '</p>' if inconclusive else ''}"
         f"{_sys_prompt(g.get('system_prompt'), f'System prompt (generation {_gen_no(g, idx)})') if s.get('system_prompt_varies') else ''}"
+        f"{_winning_prompt(s, g)}"
         f'<h4>Tool-call trace</h4><ol class="vtl">{rows}</ol>'
-        f"<h4>Full reply</h4>{_reply_block(g, full_open=True, scroll=True)}</div>"
+        f"<h4>Full reply</h4>{_reply_block(g, full_open=True, scroll=True)}{_attempt_trail(g)}</div>"
     )
 
 

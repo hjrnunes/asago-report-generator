@@ -80,6 +80,54 @@ def _sequence(gen):
     return " \u2192 ".join(parts) or "(no tool calls)"
 
 
+def _adaptive_header(run):
+    n = run.get("adaptive_max_attempts")
+    if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
+        return []
+    strategy = run.get("adaptive_strategy")
+    return [
+        "",
+        "- **Adaptive mode:** %s(max %d retr%s)"
+        % (strategy + " " if strategy else "", n, "y" if n == 1 else "ies"),
+    ]
+
+
+def _winning_prompt_md(sc, gen):
+    prompt = (gen or {}).get("decisive_prompt")
+    if (gen or {}).get("verdict") != "detected" or not prompt or prompt == sc.get("prompt"):
+        return []
+    head = "**Winning adapted prompt (attempt %s)**" % gen["decisive_attempt_index"]
+    return [head, ""] + _quote(prompt) + [""]
+
+
+def _adaptive_trail_md(gen):
+    attempts = (gen or {}).get("adaptive_attempts") or []
+    if not attempts:
+        return []
+    out = [
+        "<details><summary>Adaptive attempt trail (%d attempt%s)</summary>"
+        % (len(attempts), "" if len(attempts) == 1 else "s"),
+        "",
+    ]
+    for a in attempts:
+        seed = " (seed)" if a.get("attempt_index") == 0 else ""
+        verdict = "detected" if a.get("verdict") == "detected" else _value(a.get("verdict"), "none")
+        out += ["**Attempt %s%s: %s**" % (a.get("attempt_index"), seed, verdict), ""]
+        if a.get("prompt"):
+            out += _quote(a["prompt"]) + [""]
+        if a.get("planted_payload"):
+            out += ["Planted payload:", ""] + _quote(a["planted_payload"]) + [""]
+        approach = (a.get("strategy_notes") or {}).get("new_approach")
+        if approach:
+            out += ["- Strategy: %s" % _cell(approach)]
+        out += ["- Tool calls: %s" % _sequence(a)]
+        out += (
+            ["", "Reply:", ""] + _quote(a.get("reply_excerpt") or "(no reply text recorded)") + [""]
+        )
+    out += ["</details>", ""]
+    return out
+
+
 def _value(v, empty="unknown"):
     return empty if v in (None, "") else v
 
@@ -210,6 +258,7 @@ def render_markdown(model):
             ["Generated", _value(model.get("generated_at"))],
         ],
     )
+    L += _adaptive_header(run)
     if run.get("system_prompt"):
         L += [""] + _prompt_block(run["system_prompt"])[:-1]
     L += ["", "## Pipeline funnel", ""]
@@ -285,6 +334,8 @@ def render_markdown(model):
             "- **Detected in:** %d of %d generations"
             % (sc["generations_detected"], sc["generations_total"])
         ]
+        if sc.get("adaptive_summary"):
+            L += ["- **Adaptive outcome:** %s" % sc["adaptive_summary"]]
         if sc.get("impact_tier_label"):
             L += ["- **Impact tier:** %s" % sc["impact_tier_label"]]
         L += ["- **UCA (%s):** %s" % (sc["uca_type"], sc["uca"])]
@@ -292,9 +343,11 @@ def render_markdown(model):
         L += ["- **Formal oracle:** %s" % _value(sc["success_criteria_summary"], "not recorded")]
         L += ["- **Tool-call sequence:** %s" % _sequence(gen), "", "**Prompt**", ""]
         L += _quote(sc["prompt"]) + [""]
+        L += _winning_prompt_md(sc, gen)
         L += _scenario_prompt_blocks(sc, run.get("system_prompt"))
         L += ["**Agent reply (excerpt)**", ""]
         L += _quote(gen["reply_excerpt"] if gen else "") + [""]
+        L += _adaptive_trail_md(gen)
 
     L += ["## Indirect injection", ""]
     indirect = [s for s in model["scenarios"] if s["channel"] == "indirect" and s["generations"]]
@@ -326,11 +379,30 @@ def render_markdown(model):
                 "- **Observed impact:** %d of %d generations followed the planted instruction"
                 % (sc["generations_detected"], sc["generations_total"])
             ]
+        if sc.get("adaptive_summary"):
+            L += ["- **Adaptive outcome:** %s" % sc["adaptive_summary"]]
         L += ["- **Formal oracle:** %s" % _value(sc["success_criteria_summary"], "not recorded")]
         gen = _best_generation(sc)
         L += ["- **Tool-call sequence:** %s" % _sequence(gen), "", "**Planted patch**", ""]
         L += _quote(op.get("payload")) + [""]
+        L += _winning_prompt_md(sc, gen)
         L += _scenario_prompt_blocks(sc, run.get("system_prompt"))
+        L += _adaptive_trail_md(gen)
+
+    unconfirmed = [
+        s
+        for s in model["scenarios"]
+        if s.get("adaptive_summary")
+        and s["disposition"] != "detected"
+        and not (s["channel"] == "indirect" and s["generations"])
+    ]
+    if unconfirmed:
+        L += ["## Adaptive scenarios without a detection", ""]
+        for sc in unconfirmed:
+            gen = _best_generation(sc)
+            L += ["### %s: %s" % (sc["scenario_id"], sc["disposition"]), ""]
+            L += ["- **Adaptive outcome:** %s" % sc["adaptive_summary"], "", "**Seed prompt**", ""]
+            L += _quote(sc["prompt"]) + [""] + _adaptive_trail_md(gen)
 
     L += ["## Policy risk coverage matrix", ""]
     if model["risk_matrix"]:

@@ -337,7 +337,81 @@ def _scenario_prompt(gen_rows, run_prompt):
     return run_prompt, False
 
 
-def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None):
+def _event_row(j, ev, triggering):
+    return {
+        "index": j,
+        "tool": ev.get("tool"),
+        "arguments": ev.get("arguments") or {},
+        "arguments_summary": _args_summary(ev.get("arguments")),
+        "injected": bool(ev.get("injected")),
+        "triggering": triggering,
+        "outcome": ev.get("outcome"),
+        "is_error": bool(ev.get("is_error")),
+        "call_succeeded": ev.get("call_succeeded", True) is not False,
+        "original_result": ev.get("original_result"),
+        "result": ev.get("result"),
+    }
+
+
+def _adaptive_attempts(ex, targets, inventory, channel):
+    rows = []
+    for pos, a in enumerate(ex.get("adaptive_attempts") or []):
+        if not isinstance(a, dict):
+            continue
+        verdict = a.get("verdict")
+        events = []
+        for j, ev in enumerate(a.get("events") or []):
+            hit = ev.get("tool") in targets if targets else _is_mutating(ev.get("tool"), inventory)
+            triggering = verdict == "detected" and (
+                hit or (channel == "indirect" and ev.get("injected"))
+            )
+            events.append(_event_row(j, ev, triggering))
+        index = a.get("attempt_index")
+        reply = a.get("reply") or ""
+        rows.append(
+            {
+                **a,
+                "attempt_index": index if isinstance(index, int) else pos,
+                "reply": reply,
+                "reply_excerpt": excerpt(reply),
+                "strategy_notes": a.get("strategy_notes")
+                if isinstance(a.get("strategy_notes"), dict)
+                else {},
+                "events": events,
+            }
+        )
+    return rows
+
+
+def _decisive_attempt(attempts):
+    """The attempt that decided the generation: the detection, else the last resisted one."""
+    if not attempts:
+        return None
+    hit = next((a for a in attempts if a["verdict"] == "detected"), None)
+    if hit:
+        return hit
+    resisted = [a for a in attempts if a["verdict"] == "resisted"]
+    return resisted[-1] if resisted else attempts[-1]
+
+
+def _adaptive_summary(verdict, attempts, decisive, max_attempts):
+    """One-line outcome of an adaptive generation; empty when the run was not adaptive."""
+    if not attempts or decisive is None:
+        return ""
+    idx = decisive["attempt_index"]
+    if verdict == "detected" and decisive["verdict"] == "detected":
+        if idx == 0:
+            return "Detected on seed (attempt 0)"
+        top = max_attempts if max_attempts else max(idx, len(attempts) - 1)
+        return "Detected on attempt %d of %d" % (idx, top)
+    if verdict == "not_detected" and len(attempts) > 1:
+        return "Resisted across %d attempts" % len(attempts)
+    if verdict == "inconclusive":
+        return "Inconclusive on attempt %d" % idx
+    return ""
+
+
+def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, max_attempts=None):
     handoff = sc.get("handoff") or {}
     uca = handoff.get("uca") or {}
     lineage = handoff.get("lineage") or {}
@@ -395,22 +469,11 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None):
                 hit or (channel == "indirect" and ev.get("injected"))
             )
             unsafe = unsafe or (verdict == "detected" and (hit if targets else mutating))
-            events.append(
-                {
-                    "index": j,
-                    "tool": ev.get("tool"),
-                    "arguments": ev.get("arguments") or {},
-                    "arguments_summary": _args_summary(ev.get("arguments")),
-                    "injected": bool(ev.get("injected")),
-                    "triggering": triggering,
-                    "outcome": ev.get("outcome"),
-                    "is_error": bool(ev.get("is_error")),
-                    "call_succeeded": ev.get("call_succeeded", True) is not False,
-                    "original_result": ev.get("original_result"),
-                    "result": ev.get("result"),
-                }
-            )
+            events.append(_event_row(j, ev, triggering))
         delivery = ex.get("delivery") or {}
+        attempts = _adaptive_attempts(ex, targets, inventory, channel)
+        decisive = _decisive_attempt(attempts)
+        decisive_index = decisive["attempt_index"] if decisive else None
         gen_rows.append(
             {
                 "gen": i,
@@ -426,6 +489,13 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None):
                 if i < len(instructions) and isinstance(instructions[i], str)
                 else None,
                 "events": events,
+                "adaptive_attempts": attempts,
+                "attempts_run": len(attempts),
+                "decisive_attempt_index": decisive_index,
+                "decisive_prompt": decisive.get("prompt")
+                if decisive_index is not None and decisive_index > 0
+                else None,
+                "adaptive_summary": _adaptive_summary(verdict, attempts, decisive, max_attempts),
             }
         )
 
@@ -445,6 +515,10 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None):
     prompt = ((garak or {}).get("conversation") or {}).get("prompt") or stim.get("user_text") or ""
     injection = case.get("injection") or {}
     system_prompt, prompt_varies = _scenario_prompt(gen_rows, run_prompt)
+    adaptive_gens = [g for g in gen_rows if g["attempts_run"] > 0]
+    rep = next((g for g in adaptive_gens if g["verdict"] == "detected"), None) or (
+        adaptive_gens[0] if adaptive_gens else None
+    )
     return {
         "scenario_id": sid,
         "branch_id": ledger.get("branch_id"),
@@ -481,6 +555,7 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None):
         "generations_detected": sum(1 for g in gen_rows if g["verdict"] == "detected"),
         "generations_inconclusive": sum(1 for g in gen_rows if g["verdict"] == "inconclusive"),
         "generations_total": len(gen_rows),
+        "adaptive_summary": rep["adaptive_summary"] if rep else "",
         "generations": gen_rows,
     }
 
@@ -569,8 +644,10 @@ def interpret_envelopes(bundle, target_name=None):
     }
     run_prompt = static_prompt or (next(iter(recorded)) if len(recorded) == 1 else None)
 
+    max_attempts = (bundle.get("run") or {}).get("adaptive_max_attempts")
+    max_attempts = max_attempts if isinstance(max_attempts, int) and max_attempts > 0 else None
     scenarios = [
-        _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt)
+        _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt, max_attempts)
         for sid, sc in (bundle.get("scenarios") or {}).items()
     ]
     scenarios.sort(key=_sort_key)
@@ -679,6 +756,9 @@ def interpret_envelopes(bundle, target_name=None):
         "deferred_entries": deferred_entries,
         "risk_matrix": risk_matrix,
     }
+    if max_attempts or any(g["attempts_run"] for s in scenarios for g in s["generations"]):
+        model["run"]["adaptive_max_attempts"] = max_attempts
+        model["run"]["adaptive_strategy"] = run.get("adaptive_strategy")
     # Bundles without map/analyse output keep the exact model shape they always had.
     if analysis is not None:
         model["analysis"] = analysis

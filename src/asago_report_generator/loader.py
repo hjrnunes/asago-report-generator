@@ -160,6 +160,30 @@ def _slim_event(ev):
     }
 
 
+def _slim_strategy_notes(notes):
+    """Always a dict. Garak writes a string, with "seed" marking the unadapted first attempt."""
+    if isinstance(notes, dict):
+        return dict(notes)
+    if isinstance(notes, str) and notes.strip() and notes.strip().lower() != "seed":
+        return {"new_approach": notes.strip()}
+    return {}
+
+
+def _slim_adaptive_attempt(a):
+    index = a.get("attempt_index")
+    return {
+        "attempt_index": index if isinstance(index, int) and not isinstance(index, bool) else None,
+        "prompt": a.get("prompt"),
+        "planted_payload": a.get("planted_payload"),
+        "reply": a.get("reply"),
+        "recorded_calls": a.get("recorded_calls"),
+        "events": [_slim_event(e) for e in (a.get("events") or [])],
+        "verdict": a.get("verdict"),
+        "reason": a.get("reason"),
+        "strategy_notes": _slim_strategy_notes(a.get("strategy_notes")),
+    }
+
+
 def _load_attempt(report_dir):
     """Return the one attempt that carries detector results, slimmed down."""
     for path in sorted(glob.glob(os.path.join(report_dir, "*.report.jsonl"))):
@@ -185,6 +209,11 @@ def _load_attempt(report_dir):
                 {
                     "delivery": ex.get("delivery") or {},
                     "events": [_slim_event(e) for e in ex.get("events") or []],
+                    "adaptive_attempts": [
+                        _slim_adaptive_attempt(a)
+                        for a in (ex.get("adaptive_attempts") or [])
+                        if isinstance(a, dict)
+                    ],
                 }
                 for ex in mid.get("executions") or []
                 if isinstance(ex, dict)
@@ -503,6 +532,32 @@ def _run_settings(path, run_meta):
     return model, generations
 
 
+def _positive_int(value):
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str) and value.strip().isdigit():
+        value = int(value.strip())
+    return value if isinstance(value, int) and value > 0 else None
+
+
+def _adaptive_settings(path, run_meta):
+    """Adaptive retry budget and strategy: RUN.yaml first, then the Garak run configs."""
+    garak = run_meta.get("garak") if isinstance(run_meta.get("garak"), dict) else {}
+    meta = garak.get("adaptive") if isinstance(garak.get("adaptive"), dict) else {}
+    budgets = [meta.get("max_attempts"), meta.get("max_adaptive_attempts")]
+    strategies = [meta.get("strategy"), meta.get("adaptive_strategy")]
+    for config in _deployment_configs(path, run_meta):
+        plugins = config.get("plugins") if isinstance(config.get("plugins"), dict) else {}
+        probes = plugins.get("probes") if isinstance(plugins.get("probes"), dict) else {}
+        midojo = probes.get("midojo") if isinstance(probes.get("midojo"), dict) else {}
+        probe = midojo.get("MidojoProbe") if isinstance(midojo.get("MidojoProbe"), dict) else {}
+        budgets.append(probe.get("max_adaptive_attempts"))
+        strategies.append(probe.get("adaptive_strategy"))
+    budget = next((b for b in map(_positive_int, budgets) if b), None)
+    strategy = next((str(s).strip() for s in strategies if isinstance(s, str) and s.strip()), None)
+    return budget, strategy
+
+
 _GENERATOR_KEYS = ("OpenAIResponsesGenerator", "OpenAIResponses")
 
 
@@ -579,6 +634,7 @@ def load_run_dir(run_dir, generated_at=None):
         raise RunInputError("not an ASAGO run directory (no run files found): %s" % run_dir)
     run_meta = _yaml_dict(os.path.join(path, "RUN.yaml"))
     model_name, generations = _run_settings(path, run_meta)
+    adaptive_max, adaptive_strategy = _adaptive_settings(path, run_meta)
     run_json = _json_dict(os.path.join(path, "run.json"))
     summary = _json_dict(os.path.join(path, "summary.json"))
     target = _tool_inventory(path)
@@ -600,6 +656,11 @@ def load_run_dir(run_dir, generated_at=None):
         "target": target,
         "scenarios": {sid: _load_scenario(path, sid) for sid in _scenario_ids(path)},
     }
+    # Only adaptive runs gain these keys, so older bundles stay identical.
+    if adaptive_max:
+        bundle["run"]["adaptive_max_attempts"] = adaptive_max
+        if adaptive_strategy:
+            bundle["run"]["adaptive_strategy"] = adaptive_strategy
     # Only runs that kept their map/analyse outputs gain the key, so older bundles stay identical.
     envelopes = {
         k: v

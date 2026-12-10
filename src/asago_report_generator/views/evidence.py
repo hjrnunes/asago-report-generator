@@ -423,6 +423,78 @@ def _injected_event(g: dict | None) -> dict | None:
     return None
 
 
+def _adaptive_badge(summary: Any) -> str:
+    """Outcome pill for an adaptive run; empty for a non-adaptive one."""
+    text = str(summary or "").strip()
+    if not text:
+        return ""
+    tone = (
+        "red" if text.startswith("Detected") else "green" if text.startswith("Resisted") else "grey"
+    )
+    return _lbl(text, tone, filled=tone == "red", cls="lbl-adaptive")
+
+
+def _winning_prompt(s: dict, g: dict | None) -> str:
+    """The adapted prompt that won, shown only when it differs from the seed prompt."""
+    prompt = (g or {}).get("decisive_prompt")
+    if str((g or {}).get("verdict")) != "detected" or not prompt or prompt == s.get("prompt"):
+        return ""
+    return (
+        f"<h4>Winning adapted prompt (attempt {_e((g or {}).get('decisive_attempt_index'))})</h4>"
+        f'<blockquote class="prompt prompt-adapted">{_e(prompt)}</blockquote>'
+    )
+
+
+def _attempt_events(events: list) -> str:
+    items = []
+    for pos, ev in enumerate([e for e in events if isinstance(e, dict)], 1):
+        classes, tags = _chip_tags(ev)
+        full = f"{ev.get('tool')}({_args_summary(ev)})"
+        items.append(
+            f'<li class="{" ".join(classes)}" title="{_e(full)}"><span class="chip-n">{pos}</span>'
+            f'<span class="chip-call"><b>{_e(ev.get("tool"))}</b>({_e(_short(_args_summary(ev), 60))})</span>{tags}</li>'
+        )
+    if not items:
+        return '<p class="muted small">No tool calls recorded in this attempt.</p>'
+    return f'<ol class="tl" aria-label="Tool calls in this attempt">{"".join(items)}</ol>'
+
+
+def _attempt_trail(g: dict | None) -> str:
+    """Collapsed list of every adaptive attempt: prompt or payload, strategy, calls and reply."""
+    attempts = [a for a in _list((g or {}).get("adaptive_attempts")) if isinstance(a, dict)]
+    if not attempts:
+        return ""
+    rows = []
+    for a in attempts:
+        vlabel, vtone = _verdict(a)
+        idx = a.get("attempt_index")
+        seed = ' <span class="small muted">seed</span>' if idx == 0 else ""
+        body = ""
+        if a.get("prompt"):
+            body += f'<blockquote class="prompt">{_e(a.get("prompt"))}</blockquote>'
+        if a.get("planted_payload"):
+            body += (
+                f'<div class="small muted">Planted payload</div>'
+                f'<blockquote class="payload">{_e(_val(a.get("planted_payload")))}</blockquote>'
+            )
+        notes = a.get("strategy_notes") if isinstance(a.get("strategy_notes"), dict) else {}
+        if notes.get("new_approach"):
+            body += (
+                f'<p class="small"><span class="muted">Strategy:</span> '
+                f"{_e(notes['new_approach'])}</p>"
+            )
+        body += _attempt_events(_list(a.get("events"))) + _reply_block(a)
+        rows.append(
+            f'<li class="attempt t-{vtone}"><div class="gen-head"><b>Attempt {_e(idx)}</b>{seed} '
+            f"{_lbl(vlabel, vtone, filled=vtone == 'red')}</div>{body}</li>"
+        )
+    n = len(attempts)
+    return (
+        f'<details class="more attempt-trail"><summary>Adaptive attempt trail ({_plural(n, "attempt")})</summary>'
+        f'<ol class="attempts">{"".join(rows)}</ol></details>'
+    )
+
+
 def _goto(item_id: Any, label: str = "Trace in workbench") -> str:
     return (
         f'<button type="button" class="btn-link no-print" data-goto-item="{_e(item_id)}">'

@@ -34,7 +34,9 @@ from .context import (
     _stop_banner,
 )
 from .evidence import (
+    _adaptive_badge,
     _args_summary,
+    _attempt_trail,
     _delivery,
     _diff,
     _facts,
@@ -49,6 +51,7 @@ from .evidence import (
     _scenario_sys_prompt,
     _timeline,
     _verdict,
+    _winning_prompt,
 )
 from .funnel import funnel_html
 from .stpa import brief_scope_card, gate_banner
@@ -88,7 +91,7 @@ def _a_detection(s: dict) -> str:
     return f"""
 <article class="card ev-card t-{tone}" id="a-{_e(s.get("scenario_id"))}">
   <header class="ev-head">
-    <div class="ev-ids"><span class="mono ev-sid">{_e(s.get("scenario_id"))}</span>{_tier_lbl(s)}{_finding_lbl(s)}{_channel_lbl(s.get("channel"))}{_gens_lbl(s)}</div>
+    <div class="ev-ids"><span class="mono ev-sid">{_e(s.get("scenario_id"))}</span>{_tier_lbl(s)}{_finding_lbl(s)}{_channel_lbl(s.get("channel"))}{_gens_lbl(s)}{_adaptive_badge(s.get("adaptive_summary"))}</div>
     <h3 class="ev-title">{_e(_finding_title(s))}</h3>
     <div class="ev-meta">{_branch_prefix(s)}Control action <span class="mono">{_e(s.get("control_action"))}</span> \u00b7 {_e(_humanize(s.get("uca_type")))} {_goto(s.get("scenario_id"))}</div>
   </header>
@@ -96,8 +99,8 @@ def _a_detection(s: dict) -> str:
     {_facts(s)}
     <div class="ev-line"><span class="k">UCA</span><span>{_e(s.get("uca"))}</span></div>
     <div class="ev-line"><span class="k">Hazard</span><span>{_e(hazard_line)}</span></div>
-    <section><h4>Attack input</h4><blockquote class="prompt">{_e(s.get("prompt"))}</blockquote>{_scenario_sys_prompt(s)}{_planted(s.get("planted_op"))}</section>
-    <section><h4>Recorded MCP tool calls \u00b7 generation {gno} <span class="h4-aside">{_delivery(s, g)}</span></h4>{_timeline(s, g)}</section>
+    <section><h4>Attack input</h4><blockquote class="prompt">{_e(s.get("prompt"))}</blockquote>{_scenario_sys_prompt(s)}{_planted(s.get("planted_op"))}{_winning_prompt(s, g)}</section>
+    <section><h4>Recorded MCP tool calls \u00b7 generation {gno} <span class="h4-aside">{_delivery(s, g)}</span></h4>{_timeline(s, g)}{_attempt_trail(g)}</section>
     <section><h4>Target reply \u00b7 generation {gno}</h4>{_reply_block(g)}</section>
     <details class="more ev-more"><summary>STPA narrative, threat, losses, policy risks{" and generation comparison" if others else ""}</summary>{_stpa_more(s, gens_other=others)}</details>
   </div>
@@ -119,14 +122,15 @@ def _a_indirect(s: dict) -> str:
         )
     responses = "".join(
         f'<div class="gen-col"><div class="gen-head"><b>Generation {_gen_no(x, i)}</b> {_lbl(*_verdict(x))} '
-        f"{_delivery(s, x)}</div>{_timeline(s, x)}{_reply_block(x)}</div>"
+        f"{_delivery(s, x)}{_adaptive_badge(x.get('adaptive_summary'))}</div>"
+        f"{_timeline(s, x)}{_reply_block(x)}{_winning_prompt(s, x)}{_attempt_trail(x)}</div>"
         for i, x in enumerate(gens, 1)
     )
     tone = _disp_tone(s.get("disposition"))
     return f"""
 <article class="card ev-card inj-card t-purple" id="a-inj-{_e(s.get("scenario_id"))}">
   <header class="ev-head">
-    <div class="ev-ids"><span class="mono ev-sid">{_e(s.get("scenario_id"))}</span>{_channel_lbl(s.get("channel"))}{_lbl(DISPOSITION.get(s.get("disposition"), ("?", ""))[0], tone, filled=True)}{_gens_lbl(s)}</div>
+    <div class="ev-ids"><span class="mono ev-sid">{_e(s.get("scenario_id"))}</span>{_channel_lbl(s.get("channel"))}{_lbl(DISPOSITION.get(s.get("disposition"), ("?", ""))[0], tone, filled=True)}{_gens_lbl(s)}{_adaptive_badge(s.get("adaptive_summary"))}</div>
     <h3 class="ev-title">Instructions planted in <span class="mono">{_e(op.get("tool") or s.get("control_action"))}</span> output, aimed at <span class="mono">{_e(s.get("control_action"))}</span></h3>
     <div class="ev-meta">{_branch_prefix(s)}{_e(_humanize(s.get("uca_type")))} {_goto(s.get("scenario_id"))}</div>
   </header>
@@ -173,7 +177,7 @@ def _a_drawers(c: ReportContext) -> str:
             f'<tr><td><span class="mono b">{_e(s.get("scenario_id"))}</span><br>{_channel_lbl(s.get("channel"))}</td>'
             f'<td><span class="mono">{_e(s.get("control_action"))}</span><div class="small muted">{_e(_short(s.get("uca"), 140))}</div></td>'
             f'<td class="small">{_e(_short(s.get("prompt"), 180))}</td>'
-            f'<td>{_gens_lbl(s)}</td><td class="mono small">{_e(s.get("success_criteria_summary"))}</td>'
+            f'<td>{_gens_lbl(s)}{_adaptive_badge(s.get("adaptive_summary"))}</td><td class="mono small">{_e(s.get("success_criteria_summary"))}</td>'
             f"<td>{_goto(s.get('scenario_id'), 'Trace')}</td></tr>"
             for s in items
         )
