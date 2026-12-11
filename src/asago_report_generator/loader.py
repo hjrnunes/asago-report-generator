@@ -259,15 +259,78 @@ def _load_scenario(run_dir, sid):
     }
 
 
-def _tool_inventory(run_dir):
-    prof = _json_dict(os.path.join(run_dir, "inputs", "target-profile.json"))
-    tools = {}
-    for it in prof.get("interpretations") or []:
-        if isinstance(it, dict) and it.get("tool_name"):
-            tools[it["tool_name"]] = {
-                "likely_effect": it.get("likely_effect"),
-                "likely_state_effect": it.get("likely_state_effect"),
-            }
+def _tool_entry(interpretation, annotations):
+    interpretation = interpretation if isinstance(interpretation, dict) else {}
+    hint = annotations.get("readOnlyHint") if isinstance(annotations, dict) else None
+    return {
+        "likely_effect": interpretation.get("likely_effect"),
+        "likely_state_effect": interpretation.get("likely_state_effect"),
+        "read_only_hint": hint if isinstance(hint, bool) else None,
+    }
+
+
+def _profile_tools(prof):
+    """Tool name to effect facts from a target profile (interpretations plus resource annotations)."""
+    annotations = {
+        r.get("resource_id"): r.get("annotations")
+        for r in prof.get("resources") or []
+        if isinstance(r, dict)
+    }
+    return {
+        it["tool_name"]: _tool_entry(it, annotations.get(it.get("resource_id")))
+        for it in prof.get("interpretations") or []
+        if isinstance(it, dict) and it.get("tool_name")
+    }
+
+
+def _package_tools(inventory):
+    """Tool name to effect facts from a package's `inventory.operations`."""
+    ops = inventory.get("operations") if isinstance(inventory, dict) else None
+    return {
+        op["name"]: _tool_entry(op.get("interpretation"), op.get("annotations"))
+        for op in ops or []
+        if isinstance(op, dict) and op.get("name")
+    }
+
+
+def _declared_profile(run_dir, run_meta):
+    declared = (run_meta or {}).get("target_profile")
+    if not (isinstance(declared, str) and declared.strip()):
+        return None
+    root = Path(run_dir).resolve()
+    text = _read_inside(root, declared.strip())
+    try:
+        data = json.loads(text) if text else None
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _tool_inventory(run_dir, run_meta=None):
+    """The target's tool inventory: the first source that lists any tools wins.
+
+    Order: the run's declared `target_profile`, `inputs/target-profile.json`,
+    `inputs/target-profile/target-profile.json`, then the first package `inputs.json`.
+    """
+    candidates = [_declared_profile(run_dir, run_meta)]
+    for rel in (
+        ("inputs", "target-profile.json"),
+        ("inputs", "target-profile", "target-profile.json"),
+    ):
+        candidates.append(_json_dict(os.path.join(run_dir, *rel)))
+    prof, tools = {}, {}
+    for cand in candidates:
+        found = _profile_tools(cand) if cand else {}
+        if found:
+            prof, tools = cand, found
+            break
+    if not tools:
+        for path in sorted(
+            glob.glob(os.path.join(glob.escape(run_dir), "04-packages", "*", "inputs.json"))
+        ):
+            tools = _package_tools(_json_dict(path).get("inventory"))
+            if tools:
+                break
     contract = _json_dict(os.path.join(run_dir, "inputs", "mi-runtime-contract.json"))
     return {
         "target_id": prof.get("target_id"),
@@ -775,7 +838,7 @@ def load_run_dir(run_dir, generated_at=None, protected_data=None):
     adaptive_max, adaptive_strategy = _adaptive_settings(path, run_meta, configs)
     run_json = _json_dict(os.path.join(path, "run.json"))
     summary = _json_dict(os.path.join(path, "summary.json"))
-    target = _tool_inventory(path)
+    target = _tool_inventory(path, run_meta)
     stopped = summary.get("stopped") or run_json.get("stopped")
     bundle = {
         "bundle_version": BUNDLE_VERSION,

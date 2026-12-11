@@ -11,7 +11,12 @@ import re
 from collections import Counter
 
 from . import collateral
-from .analysis_model import interpret_analysis, scenario_lineage, scenario_policy_trace
+from .analysis_model import (
+    interpret_analysis,
+    risk_evidence_by_id,
+    scenario_lineage,
+    scenario_policy_trace,
+)
 from .loader import display_name
 from .tiers import REPLY_FINDING_LABEL, TIER_LABEL, count_tiers, tier_rank
 
@@ -230,6 +235,9 @@ def _criteria_summary(leaves, success=None):
 def _is_mutating(tool, inventory):
     info = inventory.get(tool)
     if info:
+        if info.get("likely_state_effect") is None and info.get("likely_effect") is None:
+            # No interpretation: the tool's own annotation is the only evidence.
+            return info.get("read_only_hint") is False
         return (
             info.get("likely_state_effect") == "changes"
             or info.get("likely_effect") in _MUTATING_EFFECTS
@@ -920,11 +928,14 @@ def interpret_envelopes(bundle, target_name=None):
     ]
     risk_matrix = _risk_matrix(scenarios, deferred_entries)
     analysis = interpret_analysis(bundle.get("envelopes"), risk_matrix, scenarios)
-    sections, rules = [], []
+    sections, rules, evidence_by_id = [], [], {}
     if analysis is not None:
         sections = analysis.pop("policy_sections")
         rules = analysis.pop("operational_rules")
-        scenarios = [{**s, **scenario_policy_trace(s, analysis, rules)} for s in scenarios]
+        evidence_by_id = risk_evidence_by_id(scenarios, analysis)
+        scenarios = [
+            {**s, **scenario_policy_trace(s, evidence_by_id, analysis, rules)} for s in scenarios
+        ]
     if analysis is not None and analysis["has_stpa"]:
         scenarios = [{**s, "stpa": scenario_lineage(s, analysis)} for s in scenarios]
     run = bundle.get("run") or {}
@@ -961,4 +972,5 @@ def interpret_envelopes(bundle, target_name=None):
         model["analysis"] = analysis
         model["policy_sections"] = sections
         model["operational_rules"] = rules
+        model["risk_evidence_by_id"] = evidence_by_id
     return model

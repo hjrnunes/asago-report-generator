@@ -133,7 +133,8 @@ def test_scenarios_carry_clauses_evidence_and_rules(tmp_path):
     assert s["policy_clauses"] == [
         {"doc": "desk-policy.md", "section": "2. Credits", "text": QUOTE}
     ]
-    ev = next(iter(s["policy_risk_evidence"].values()))
+    assert "policy_risk_evidence" not in s
+    ev = m["risk_evidence_by_id"][s["tested_risks"][0]]
     assert ev["evidence"] and ev["accepted_by"] in ("query_gen", "expansion")
     ids = [r["id"] for r in s["operational_rules"]]
     assert len(ids) == len(set(ids))

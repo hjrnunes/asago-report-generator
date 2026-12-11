@@ -493,26 +493,46 @@ def scenario_lineage(scenario, analysis):
     }
 
 
-def scenario_policy_trace(scenario, analysis, operational_rules):
-    """Policy clauses and operational rules behind one published scenario.
+def _tested_risk_ids(scenario):
+    return list(
+        dict.fromkeys(
+            str(r.get("id") or r.get("risk") or r.get("name")) if isinstance(r, dict) else str(r)
+            for r in scenario.get("tested_risks") or []
+        )
+    )
 
-    Policy clauses come from the evidence of the risks the scenario tests. Operational rules
-    are the safety requirements of its loss scenario and the responsibility constraints that
-    govern its unsafe control action, each with the use-case sentences they cite.
+
+def risk_evidence_by_id(scenarios, analysis):
+    """How the mapper grounded each tested risk, once per risk id.
+
+    Scenarios that test the same risk share one entry, so the model and the page do not repeat
+    the cited clauses for every scenario. Risks with no recorded evidence are left out.
     """
     ledger = {r["risk"]: r for r in analysis.get("risk_ledger") or []}
-    evidence = {}
-    for risk in dict.fromkeys(
-        str(r.get("id") or r.get("risk") or r.get("name")) if isinstance(r, dict) else str(r)
-        for r in scenario.get("tested_risks") or []
-    ):
-        row = ledger.get(risk) or {}
-        if row.get("evidence"):
-            evidence[risk] = {
-                "grounding_confidence": row.get("grounding_confidence"),
-                "accepted_by": row.get("accepted_by"),
-                "evidence": row["evidence"],
-            }
+    out = {}
+    for s in scenarios:
+        for risk in _tested_risk_ids(s):
+            row = ledger.get(risk) or {}
+            if risk not in out and row.get("evidence"):
+                out[risk] = {
+                    "grounding_confidence": row.get("grounding_confidence"),
+                    "accepted_by": row.get("accepted_by"),
+                    "evidence": row["evidence"],
+                }
+    return out
+
+
+def scenario_policy_trace(scenario, evidence_by_id, analysis, operational_rules):
+    """Policy clauses and operational rules behind one published scenario.
+
+    Policy clauses come from the evidence of the risks the scenario tests (looked up in
+    `evidence_by_id`). Operational rules are the safety requirements of its loss scenario and
+    the responsibility constraints that govern its unsafe control action, each with the
+    use-case sentences they cite.
+    """
+    evidence = {
+        risk: evidence_by_id[risk] for risk in _tested_risk_ids(scenario) if risk in evidence_by_id
+    }
     ls = _ls_id(scenario)
     rules = [
         {"id": r.get("id"), "statement": r.get("statement"), "spans": r.get("spans") or []}
@@ -529,6 +549,5 @@ def scenario_policy_trace(scenario, analysis, operational_rules):
     rules = [r for r in rules if not (r["id"] in seen or seen.add(r["id"]))]
     return {
         "policy_clauses": _dedup_clauses(e for v in evidence.values() for e in v["evidence"]),
-        "policy_risk_evidence": evidence,
         "operational_rules": [r for r in rules if r["statement"] or r["spans"]],
     }

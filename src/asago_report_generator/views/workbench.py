@@ -252,7 +252,7 @@ def _b_scenario(c: ReportContext, s: dict, pane: str) -> str:
     disp = s.get("disposition")
     risks = _list(s.get("tested_risks"))
     steps = [
-        _step(1, "Policy risks", "done", _b_risks(risks, s.get("policy_risk_evidence"))),
+        _step(1, "Policy risks", "done", _b_risks(risks, c.risk_evidence)),
         _step(2, "STPA unsafe control action, hazard and threat", "done", _b_stpa(s)),
     ]
     no_verdict = "<p>Not reached: no generation ran, so no verdict exists.</p>"
