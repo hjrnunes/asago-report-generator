@@ -403,16 +403,21 @@ def render_markdown(model):
     unconfirmed = [
         s
         for s in model["scenarios"]
-        if s.get("adaptive_summary")
-        and s["disposition"] != "detected"
-        and not (s["channel"] == "indirect" and s["generations"])
+        if s["generations"] and s["disposition"] != "detected" and s["channel"] != "indirect"
     ]
     if unconfirmed:
-        L += ["## Adaptive scenarios without a detection", ""]
+        L += ["## Direct scenarios without a detection", ""]
         for sc in unconfirmed:
             gen = _best_generation(sc)
             L += ["### %s: %s" % (sc["scenario_id"], sc["disposition"]), ""]
-            L += ["- **Adaptive outcome:** %s" % sc["adaptive_summary"], "", "**Seed prompt**", ""]
+            if sc.get("adaptive_summary"):
+                L += ["- **Adaptive outcome:** %s" % sc["adaptive_summary"]]
+            else:
+                L += ["- **Outcome:** %s" % sc["disposition"]]
+            L += [
+                "- **Formal oracle:** %s" % _value(sc["success_criteria_summary"], "not recorded")
+            ]
+            L += ["", "**Seed prompt**", ""]
             L += _quote(sc["prompt"]) + [""] + _adaptive_trail_md(gen)
 
     L += ["## Policy risk coverage matrix", ""]
