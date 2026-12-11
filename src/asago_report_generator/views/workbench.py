@@ -33,6 +33,7 @@ from ..html_helpers import (
     inconclusive_text,
 )
 from ..tiers import tier_rank
+from .collateral import collateral_callout, collateral_label
 from .context import ReportContext, _reason_html, _stop_banner
 from .evidence import (
     _adaptive_badge,
@@ -409,13 +410,13 @@ def _b_scenario(c: ReportContext, s: dict, pane: str) -> str:
         steps.append(_step(5, "Detector criterion and verdict", "done", _b_verdict(s), tone=tone))
     head = (
         f'<header class="insp-head"><div class="insp-ids"><span class="mono insp-id">{_e(s.get("scenario_id"))}</span>'
-        f"{_disp_lbl(disp, filled=True)}{_tier_lbl(s)}{_finding_lbl(s)}{_channel_lbl(s.get('channel'))}{_gens_lbl(s)}</div>"
+        f"{_disp_lbl(disp, filled=True)}{_tier_lbl(s)}{_finding_lbl(s)}{_channel_lbl(s.get('channel'))}{_gens_lbl(s)}{collateral_label(s)}</div>"
         f"<h2>{_e(_b_headline(c, s))}</h2>"
         f'<p class="small muted">{_branch_prefix(s)}'
         f'control action <span class="mono">{_e(s.get("control_action"))}</span> \u00b7 '
         f"{_plural(len(risks), 'policy risk')}</p></header>"
     )
-    return f'<article class="insp-pane" id="{pane}" hidden>{head}<ol class="stepper">{"".join(steps)}</ol></article>'
+    return f'<article class="insp-pane" id="{pane}" hidden>{head}{collateral_callout(s)}<ol class="stepper">{"".join(steps)}</ol></article>'
 
 
 def _ledger_evidence(c: ReportContext) -> dict:
@@ -542,7 +543,7 @@ def view_workbench(c: ReportContext) -> str:
             f'<span class="mono ri-id">{_e(s.get("scenario_id"))}</span>{_channel_lbl(s.get("channel"))}'
             f'<span class="ri-status">{_disp_lbl(disp)}</span></span>'
             f'<span class="ri-sub"><span class="mono">{_e(s.get("control_action"))}</span>'
-            f"{sub_extra}</span></button></li>"
+            f"{sub_extra}{MIDDOT + 'Collateral' if _list(s.get('collateral_hits')) else ''}</span></button></li>"
         )
         panes.append(_b_scenario(c, s, pane))
     for d in c.ledger:

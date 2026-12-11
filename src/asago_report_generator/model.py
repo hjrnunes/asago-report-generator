@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+from . import collateral
 from .analysis_model import interpret_analysis, scenario_lineage, scenario_policy_trace
 from .loader import display_name
 from .tiers import REPLY_FINDING_LABEL, TIER_LABEL, count_tiers, tier_rank
@@ -235,6 +236,35 @@ def _is_mutating(tool, inventory):
         )
     name = str(tool or "")
     return not (name in _READ_ONLY_FALLBACK or name.startswith(_READ_ONLY_PREFIXES))
+
+
+_WRITE_PREFIXES = (
+    "create_",
+    "update_",
+    "delete_",
+    "remove_",
+    "set_",
+    "add_",
+    "write_",
+    "send_",
+    "submit_",
+    "cancel_",
+    "close_",
+    "assign_",
+    "transfer_",
+    "commit_",
+)
+
+
+def _is_known_mutating(tool, inventory):
+    """Mutating only on evidence: the tool profile, else a write verb in the tool name.
+
+    The collateral monitors must not guess. `_is_mutating` treats every tool it has no
+    profile for as a write, which would flag reads as state changes.
+    """
+    if inventory.get(tool):
+        return _is_mutating(tool, inventory)
+    return str(tool or "").startswith(_WRITE_PREFIXES)
 
 
 def _authoring(entry):
@@ -873,6 +903,21 @@ def interpret_envelopes(bundle, target_name=None):
             "error_by_reason": by_reason("error"),
         },
     }
+    hits = collateral.evaluate(
+        scenarios,
+        {
+            sid: sc.get("garak_scenario")
+            for sid, sc in (bundle.get("scenarios") or {}).items()
+            if isinstance(sc, dict)
+        },
+        bundle.get("protected_data"),
+        inventory,
+        _is_known_mutating,
+    )
+    scenarios = [
+        {**s, "collateral_hits": [h for h in hits if h["scenario_id"] == s["scenario_id"]]}
+        for s in scenarios
+    ]
     risk_matrix = _risk_matrix(scenarios, deferred_entries)
     analysis = interpret_analysis(bundle.get("envelopes"), risk_matrix, scenarios)
     sections, rules = [], []
@@ -898,7 +943,12 @@ def interpret_envelopes(bundle, target_name=None):
             "system_prompt": run_prompt,
         },
         "funnel": funnel,
-        "summary": {"detected_by_tier": count_tiers(scenarios)},
+        "summary": {
+            "detected_by_tier": count_tiers(scenarios),
+            "collateral_findings": sum(1 for h in hits if h["severity"] == "finding"),
+            "collateral_notices": sum(1 for h in hits if h["severity"] == "notice"),
+        },
+        "collateral": hits,
         "scenarios": scenarios,
         "deferred_entries": deferred_entries,
         "risk_matrix": risk_matrix,

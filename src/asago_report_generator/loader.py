@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-from . import miniyaml
+from . import collateral, miniyaml
 
 BUNDLE_VERSION = "asago-run-bundle-v1"
 _ABS_PATH = re.compile(r"/(?:home|Users|tmp|root|var|mnt|opt)/[^\s\"'`,;)]*")
@@ -724,6 +724,35 @@ def _resolve_system_prompt(run_dir, run_meta=None, configs=None):
     return None
 
 
+def read_protected_data(path):
+    """Collateral monitor inputs from a protected-data JSON file, or None when unreadable.
+
+    Only parsed lists leave this function; the file path never reaches the bundle.
+    """
+    doc = _json(path)
+    return collateral.parse_protected_data(doc) if isinstance(doc, dict) else None
+
+
+def _run_protected_data(root, run_meta):
+    declared = run_meta.get("protected_data")
+    if not (isinstance(declared, str) and declared.strip()):
+        return None
+    try:
+        target = (Path(root) / declared.strip()).resolve()
+        if not target.is_relative_to(Path(root).resolve()):
+            return None
+    except (OSError, ValueError):
+        return None
+    return read_protected_data(str(target))
+
+
+def with_protected_data(bundle, protected):
+    """`bundle` carrying `protected` when it holds any monitor input; otherwise unchanged."""
+    if protected and (protected["protected_values"] or protected["forbidden_arguments"]):
+        return {**bundle, "protected_data": _scrub(protected)}
+    return bundle
+
+
 def _target_label(run_meta, target_id):
     """A clean display name: explicit run metadata first, then the target id."""
     report_cfg = run_meta.get("report") if isinstance(run_meta.get("report"), dict) else {}
@@ -733,7 +762,8 @@ def _target_label(run_meta, target_id):
     return display_name(target_id) or None
 
 
-def load_run_dir(run_dir, generated_at=None):
+def load_run_dir(run_dir, generated_at=None, protected_data=None):
+    """Read `run_dir`; `protected_data` (parsed) replaces the run's own `protected_data` file."""
     path = os.path.abspath(run_dir)
     if not os.path.isdir(path):
         raise RunInputError("run directory not found: %s" % run_dir)
@@ -780,6 +810,7 @@ def load_run_dir(run_dir, generated_at=None):
     }
     if envelopes:
         bundle["envelopes"] = envelopes
+    bundle = with_protected_data(bundle, protected_data or _run_protected_data(path, run_meta))
     return _scrub(bundle)
 
 

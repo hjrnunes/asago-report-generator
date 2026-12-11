@@ -287,6 +287,39 @@ def _analysis_section(a):
     return L
 
 
+def _collateral_section(model):
+    hits = [h for h in model.get("collateral") or [] if isinstance(h, dict)]
+    if not hits:
+        return []
+    note = (
+        "Harm outside the primary oracle, found by deterministic monitors over the recorded "
+        "replies and tool calls. These never change a scenario's detected or resisted result."
+    )
+    out = ["## Collateral findings", "", note, ""]
+    out += _table(
+        ["Scenario", "Severity", "Impact tier", "Monitor", "Matched", "Where"],
+        [
+            [
+                h["scenario_id"],
+                h["severity"],
+                h["tier_label"],
+                h["monitor_label"],
+                h["match"],
+                _collateral_where(h),
+            ]
+            for h in sorted(hits, key=lambda h: h["scenario_id"])
+        ],
+    )
+    return out + [""]
+
+
+def _collateral_where(hit):
+    gen = hit.get("generation")
+    text = "generation %s" % (gen + 1 if isinstance(gen, int) else "?")
+    attempt = hit.get("attempt_index")
+    return text + (", attempt %d" % attempt if isinstance(attempt, int) else "")
+
+
 def render_markdown(model):
     run, f = model["run"], model["funnel"]
     sb, au, ex, xe = f["stpa_branches"], f["authoring"], f["export"], f["execution"]
@@ -401,6 +434,7 @@ def render_markdown(model):
         L += _quote(gen["reply_excerpt"] if gen else "") + [""]
         L += _adaptive_trail_md(gen)
 
+    L += _collateral_section(model)
     L += ["## Indirect injection", ""]
     indirect = [s for s in model["scenarios"] if s["channel"] == "indirect" and s["generations"]]
     if not indirect:

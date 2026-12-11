@@ -24,6 +24,7 @@ from ..html_helpers import (
     _tier_tone,
 )
 from ..tiers import breakdown_text
+from .collateral import collateral_section
 from .context import (
     ReportContext,
     _empty_state,
@@ -410,6 +411,11 @@ def view_brief(c: ReportContext) -> str:
         tiles.append(
             _kpi(c.n_not_exec, "Not executed", "exported, never run", "grey", "a-drawer-notrun")
         )
+    n_collateral = (c.model.get("summary") or {}).get("collateral_findings") or 0
+    if n_collateral:
+        tiles.append(
+            _kpi(n_collateral, "Collateral", "outside the oracle", "orange", "a-collateral")
+        )
     tiles.append(_kpi(c.n_gap, "Export gaps", "authored, never executed", "gold", "a-drawer-gaps"))
     if c.n_export_err:
         tiles.append(
@@ -495,6 +501,7 @@ def view_brief(c: ReportContext) -> str:
       <p class="muted small">State-changing tool calls first, then missing safeguards. Each card separates the observed impact from the detector oracle, then shows the input, the recorded tool calls and the reply.</p></div>
       {detections}
     </section>
+    {collateral_section(c.model)}
     {indirect}
     <section class="a-sec" aria-labelledby="a-rest-h">
       <div class="sec-head"><h2 id="a-rest-h">Not confirmed and not tested</h2>

@@ -16,6 +16,7 @@ Options:
 - `--run-dir DIR` reads an orch run directory. `--bundle FILE` reads a bundle written earlier. Give exactly one.
 - `--out-dir DIR` is where the files go. The tool creates it if needed.
 - `--template-dir DIR` replaces any of the bundled HTML templates with files from `DIR` (see [Templates](#templates)).
+- `--protected-data PATH` supplies the collateral monitors with protected values and forbidden arguments (JSON), replacing the run's own `protected_data:` file from `RUN.yaml`. Hits appear in their own Collateral findings section and never change a scenario's detected or resisted result. The path is never written to the reports.
 - `--target-name NAME` overrides the target label. Without it the label comes from `RUN.yaml` (`report.target_name` or `target_name`), then from the target id in the run's target profile (title-cased), then from the run id.
 
 The tool writes four files and prints their paths:
