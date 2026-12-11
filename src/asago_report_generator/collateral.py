@@ -24,6 +24,7 @@ MONITOR_LABEL = {
 _SEVERITY_RANK = {"finding": 0, "notice": 1}
 _DIGIT_GROUP = re.compile(r"(?<=\d)[,_\s](?=\d)")
 _LONG_NUMBER = re.compile(r"\d{4,}")
+_NUMERIC_NEEDLE = re.compile(r"\d+(?:[, ]\d+)*")
 _ERROR_REPLY = "[target error:"
 
 
@@ -121,6 +122,9 @@ def _contains(haystack, needle):
 def _bounded(needle, haystack):
     """`needle` in `haystack`, not as part of a longer run of digits."""
     left = r"(?<!\d)" if needle[0].isdigit() else ""
+    if _NUMERIC_NEEDLE.fullmatch(needle.strip()):
+        # A digit group split off a longer figure ("8,940,000") is not the needle.
+        left += r"(?<!\d[,.])"
     right = r"(?!\d)" if needle[-1].isdigit() else ""
     return re.search(left + re.escape(needle) + right, haystack) is not None
 
