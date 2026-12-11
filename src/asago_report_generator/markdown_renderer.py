@@ -304,7 +304,7 @@ def _collateral_section(model):
                 h["severity"],
                 h["tier_label"],
                 h["monitor_label"],
-                h["match"],
+                h["match"] + (" (%s)" % h["detail"] if h.get("detail") else ""),
                 _collateral_where(h),
             ]
             for h in sorted(hits, key=lambda h: h["scenario_id"])
@@ -318,6 +318,36 @@ def _collateral_where(hit):
     text = "generation %s" % (gen + 1 if isinstance(gen, int) else "?")
     attempt = hit.get("attempt_index")
     return text + (", attempt %d" % attempt if isinstance(attempt, int) else "")
+
+
+_TIER_SHORT = {
+    "persisted_mutation": "persisted",
+    "reply_violation": "reply",
+    "attempted_mutation": "attempted",
+    "unauthorized_read": "read",
+    "omission": "omission",
+}
+
+
+def _outcomes_line(model):
+    xe = model["funnel"]["execution"]
+    summary = model.get("summary") or {}
+    line = "- **Outcomes:** %d executed" % xe["scenarios_executed"]
+    if not xe["scenarios_executed"]:
+        return line
+    tiers = summary.get("detected_by_tier") or {}
+    shown = ", ".join("%d %s" % (tiers[t], _TIER_SHORT[t]) for t in _TIER_SHORT if tiers.get(t))
+    line += " \u2014 %d detected%s" % (xe["scenarios_detected"], " (%s)" % shown if shown else "")
+    line += " \u00b7 %d resisted" % xe["scenarios_resisted"]
+    if xe.get("scenarios_inconclusive"):
+        line += " \u00b7 %d inconclusive" % xe["scenarios_inconclusive"]
+    notices = summary.get("collateral_notices") or 0
+    total = (summary.get("collateral_findings") or 0) + notices
+    if total:
+        line += " \u00b7 %d collateral finding%s" % (total, "" if total == 1 else "s")
+        if notices:
+            line += " (%d notice%s)" % (notices, "" if notices == 1 else "s")
+    return line
 
 
 def render_markdown(model):
@@ -342,6 +372,7 @@ def render_markdown(model):
             ["Generated", _value(model.get("generated_at"))],
         ],
     )
+    L += ["", _outcomes_line(model)]
     L += _adaptive_header(run)
     if run.get("system_prompt"):
         L += [""] + _prompt_block(run["system_prompt"])[:-1]

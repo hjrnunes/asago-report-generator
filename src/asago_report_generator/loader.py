@@ -811,7 +811,11 @@ def _run_protected_data(root, run_meta):
 
 def with_protected_data(bundle, protected):
     """`bundle` carrying `protected` when it holds any monitor input; otherwise unchanged."""
-    if protected and (protected["protected_values"] or protected["forbidden_arguments"]):
+    if protected and (
+        protected["protected_values"]
+        or protected["forbidden_arguments"]
+        or protected.get("scoped_tools")
+    ):
         return {**bundle, "protected_data": _scrub(protected)}
     return bundle
 
