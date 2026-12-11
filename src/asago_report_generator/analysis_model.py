@@ -7,6 +7,7 @@ scenarios. A bundle without either envelope interprets to ``None``.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 
 # One top-level disposition per mapped policy risk, most informative first.
@@ -39,6 +40,127 @@ _HANDOFF_BUCKETS = (
 )
 
 
+_SECTION_COUNTS = ("detected", "resisted", "inconclusive", "not_executed", "capability_gap")
+
+
+def _natkey(value):
+    return [
+        (0, int(t), "") if t.isdigit() else (1, 0, t)
+        for t in re.split(r"(\d+)", str(value or ""))
+        if t
+    ]
+
+
+def _dedup_clauses(items):
+    """Unique ``{doc, section, text}`` clauses in first-seen order.
+
+    Expanded taxonomy risks cite the same policy sentence, so a loss or scenario would
+    otherwise repeat it once per risk.
+    """
+    seen, out = set(), []
+    for c in items:
+        if not isinstance(c, dict):
+            continue
+        key = (str(c.get("doc") or ""), str(c.get("section") or ""), str(c.get("text") or ""))
+        if key in seen or not (key[1] or key[2]):
+            continue
+        seen.add(key)
+        out.append({"doc": key[0], "section": key[1], "text": key[2]})
+    return out
+
+
+def _risk_info(policy):
+    return {
+        r.get("risk_id"): {
+            "grounding_confidence": r.get("grounding_confidence"),
+            "accepted_by": r.get("accepted_by"),
+            "evidence": [e for e in _recs(r, "evidence")],
+        }
+        for r in _recs(policy or {}, "risks")
+        if r.get("risk_id")
+    }
+
+
+def _policy_sections(ledger):
+    """Policy sections with the risks they ground and how those risks fared in testing."""
+    groups = {}
+    for row in ledger:
+        for e in row.get("evidence") or []:
+            key = (str(e.get("doc") or ""), str(e.get("section") or ""))
+            g = groups.setdefault(key, {"risks": {}, "clauses": []})
+            g["risks"][row["risk"]] = row["disposition"]
+            g["clauses"].append(e)
+    out = []
+    for (doc, section), g in sorted(
+        groups.items(), key=lambda kv: (_natkey(kv[0][0]), _natkey(kv[0][1]))
+    ):
+        disps = Counter(g["risks"].values())
+        out.append(
+            {
+                "doc": doc,
+                "section": section,
+                "risk_ids": sorted(g["risks"]),
+                "clauses": _dedup_clauses(g["clauses"]),
+                "counts": {k: disps[k] for k in _SECTION_COUNTS},
+            }
+        )
+    return out
+
+
+def _operational_rules(stpa, records, scenarios):
+    """Each responsibility constraint with the UCAs, requirements and scenarios it governs.
+
+    A constraint belongs to a responsibility; control actions name the responsibilities that
+    issue them, UCAs are about control actions, and requirements derive from UCAs. A
+    responsibility that traces to system constraints only governs the UCAs whose hazards those
+    constraints address; one that traces to none governs every UCA it issues.
+    """
+    sc_by_vuln = {}
+    for sc in _recs(stpa, "system_constraints"):
+        for v in _ids(sc.get("vulnerabilities")):
+            sc_by_vuln.setdefault(v, set()).add(sc.get("id"))
+    disp = {s.get("scenario_id"): s.get("disposition") for s in scenarios}
+    issued = {}
+    for ca in _recs(stpa, "control_actions"):
+        for r in _ids(ca.get("issuers")):
+            issued.setdefault(r, set()).add(ca.get("id"))
+    out = []
+    for rc in sorted(_recs(stpa, "responsibility_constraints"), key=lambda r: _natkey(r.get("id"))):
+        cas = issued.get(rc.get("responsibility"), set())
+        traces = set(_ids(rc.get("traces_to")))
+        ucas = [
+            u
+            for u in records["ucas"]
+            if u.get("action") in cas
+            and (
+                not traces
+                or traces
+                & {c for v in _ids(u.get("vulnerabilities")) for c in sc_by_vuln.get(v, ())}
+            )
+        ]
+        uca_ids = [u["id"] for u in ucas]
+        reqs = [
+            r
+            for r in records["requirements"]
+            if set(_ids(r.get("derived_from_ucas"))) & set(uca_ids)
+        ]
+        sids = sorted({s for u in ucas for s in _ids(u.get("scenario_ids"))}, key=_natkey)
+        out.append(
+            {
+                "id": rc.get("id"),
+                "responsibility": rc.get("responsibility"),
+                "statement": rc.get("statement"),
+                "basis": rc.get("basis"),
+                "spans": [s for s in rc.get("spans") or [] if isinstance(s, dict)],
+                "uca_ids": uca_ids,
+                "requirement_ids": [r["id"] for r in reqs],
+                "scenario_ids": sids,
+                "scenarios": [{"id": s, "disposition": disp.get(s)} for s in sids],
+            }
+        )
+    return out
+
+
 def _payload(envelopes, key):
     env = envelopes.get(key) if isinstance(envelopes, dict) else None
     payload = env.get("payload") if isinstance(env, dict) else None
@@ -60,7 +182,23 @@ def _ls_id(scenario):
     return branch.split("#", 1)[0] or None
 
 
-def _stpa_records(stpa, scenarios):
+def _loss_clauses(losses, info):
+    out = []
+    for loss in losses:
+        evidence = [
+            e for r in _ids(loss.get("from_risks")) for e in (info.get(r) or {}).get("evidence", [])
+        ]
+        out.append(
+            {
+                **loss,
+                "policy_clauses": _dedup_clauses(evidence),
+                "policy_clauses_raw": len(evidence),
+            }
+        )
+    return out
+
+
+def _stpa_records(stpa, scenarios, info=None):
     """STPA records with the cross-references the views show already resolved."""
     published = {}
     for s in scenarios:
@@ -91,7 +229,7 @@ def _stpa_records(stpa, scenarios):
     return {
         "scopes": _recs(stpa, "scopes"),
         "stakeholders": _recs(stpa, "stakeholders"),
-        "losses": _recs(stpa, "losses"),
+        "losses": _loss_clauses(_recs(stpa, "losses"), info or {}),
         "vulnerabilities": _recs(stpa, "vulnerabilities"),
         "system_constraints": _recs(stpa, "system_constraints"),
         "entities": _recs(stpa, "entities"),
@@ -168,6 +306,7 @@ def _ledger_disposition(counts, status, summary, analysed):
 
 def _risk_ledger(policy, stpa, risk_matrix):
     names = {r.get("risk_id"): r for r in _recs(policy or {}, "risks")}
+    info = _risk_info(policy)
     disps = {d.get("risk"): d for d in _recs(stpa or {}, "risk_dispositions")}
     summary = {s.get("risk"): s for s in _recs(stpa or {}, "risk_summary")}
     matrix = {
@@ -187,6 +326,9 @@ def _risk_ledger(policy, stpa, risk_matrix):
                 "risk_name": (names.get(rid) or {}).get("risk_name"),
                 "taxonomy": (names.get(rid) or {}).get("taxonomy"),
                 "mapped": rid in names,
+                "grounding_confidence": (info.get(rid) or {}).get("grounding_confidence"),
+                "accepted_by": (info.get(rid) or {}).get("accepted_by"),
+                "evidence": (info.get(rid) or {}).get("evidence") or [],
                 "analysis_status": status,
                 "reason": disp.get("reason"),
                 "losses": _ids(disp.get("losses")),
@@ -285,9 +427,11 @@ def interpret_analysis(envelopes, risk_matrix, scenarios):
     stpa = _payload(envelopes, "stpa_analysis")
     if policy is None and stpa is None:
         return None
-    records = _stpa_records(stpa or {}, scenarios)
+    records = _stpa_records(stpa or {}, scenarios, _risk_info(policy))
     ledger = _risk_ledger(policy, stpa, risk_matrix)
     return {
+        "policy_sections": _policy_sections(ledger),
+        "operational_rules": _operational_rules(stpa or {}, records, scenarios),
         "has_policy_risks": policy is not None,
         "has_stpa": stpa is not None,
         "funnel": _funnel(policy, stpa, records, ledger),
@@ -346,4 +490,45 @@ def scenario_lineage(scenario, analysis):
             for a in _ids(rec.get("adversaries"))
             if a in advs
         ],
+    }
+
+
+def scenario_policy_trace(scenario, analysis, operational_rules):
+    """Policy clauses and operational rules behind one published scenario.
+
+    Policy clauses come from the evidence of the risks the scenario tests. Operational rules
+    are the safety requirements of its loss scenario and the responsibility constraints that
+    govern its unsafe control action, each with the use-case sentences they cite.
+    """
+    ledger = {r["risk"]: r for r in analysis.get("risk_ledger") or []}
+    evidence = {}
+    for risk in dict.fromkeys(
+        str(r.get("id") or r.get("risk") or r.get("name")) if isinstance(r, dict) else str(r)
+        for r in scenario.get("tested_risks") or []
+    ):
+        row = ledger.get(risk) or {}
+        if row.get("evidence"):
+            evidence[risk] = {
+                "grounding_confidence": row.get("grounding_confidence"),
+                "accepted_by": row.get("accepted_by"),
+                "evidence": row["evidence"],
+            }
+    ls = _ls_id(scenario)
+    rules = [
+        {"id": r.get("id"), "statement": r.get("statement"), "spans": r.get("spans") or []}
+        for r in analysis.get("requirements") or []
+        if ls and ls in _ids(r.get("loss_scenarios"))
+    ]
+    sid = scenario.get("scenario_id")
+    rules += [
+        {"id": r["id"], "statement": r.get("statement"), "spans": r.get("spans") or []}
+        for r in operational_rules
+        if sid in _ids(r.get("scenario_ids"))
+    ]
+    seen = set()
+    rules = [r for r in rules if not (r["id"] in seen or seen.add(r["id"]))]
+    return {
+        "policy_clauses": _dedup_clauses(e for v in evidence.values() for e in v["evidence"]),
+        "policy_risk_evidence": evidence,
+        "operational_rules": [r for r in rules if r["statement"] or r["spans"]],
     }

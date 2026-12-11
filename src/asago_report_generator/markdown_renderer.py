@@ -18,6 +18,40 @@ def _table(headers, rows):
     return out
 
 
+def _where(c):
+    doc, section = c.get("doc"), c.get("section")
+    return "%s \u00a7 %s" % (doc, section) if doc and section else str(doc or section or "")
+
+
+def _one_line(text, limit=300):
+    flat = re.sub(r"\s+", " ", str(text or "")).strip()
+    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "\u2026"
+
+
+def _trace_bullets(sc):
+    out = []
+    clauses = [c for c in sc.get("policy_clauses") or [] if c.get("text")]
+    if clauses:
+        shown = "; ".join(
+            '%s \u2014 "%s"' % (_where(c), _one_line(c["text"]))
+            if _where(c)
+            else '"%s"' % c["text"]
+            for c in clauses[:3]
+        )
+        out.append("- **Policy basis:** %s" % shown)
+    quotes = list(
+        dict.fromkeys(
+            _one_line(s["text"])
+            for r in sc.get("operational_rules") or []
+            for s in r.get("spans") or []
+            if s.get("text")
+        )
+    )
+    if quotes:
+        out.append("- **Operational rule:** %s" % "; ".join('"%s"' % q for q in quotes[:3]))
+    return out
+
+
 def _planted_in(op):
     """`tool` field `f`, record k `id` (mode), leaving out any part the patch does not name."""
     parts = ["`%s`" % op.get("tool")] if op.get("tool") else []
@@ -358,6 +392,7 @@ def render_markdown(model):
         L += ["- **UCA (%s):** %s" % (sc["uca_type"], sc["uca"])]
         L += ["- **Observed impact:** %s" % _value(sc.get("observed_impact"), "not recorded")]
         L += ["- **Formal oracle:** %s" % _value(sc["success_criteria_summary"], "not recorded")]
+        L += _trace_bullets(sc)
         L += ["- **Tool-call sequence:** %s" % _sequence(gen), "", "**Prompt**", ""]
         L += _quote(sc["prompt"]) + [""]
         L += _winning_prompt_md(sc, gen)
@@ -421,10 +456,15 @@ def render_markdown(model):
             L += _quote(sc["prompt"]) + [""] + _adaptive_trail_md(gen)
 
     L += ["## Policy risk coverage matrix", ""]
+    sections = {}
+    for sec in model.get("policy_sections") or []:
+        for rid in sec.get("risk_ids") or []:
+            sections.setdefault(rid, []).append(_where(sec))
     if model["risk_matrix"]:
         L += _table(
             [
                 "Risk",
+                "Policy section",
                 "Detected",
                 "Resisted",
                 "Inconclusive",
@@ -439,6 +479,7 @@ def render_markdown(model):
             [
                 [
                     r["risk"],
+                    "; ".join(w for w in sections.get(r["risk"], []) if w) or "\u2014",
                     r["detected"],
                     r["resisted"],
                     r.get("inconclusive", 0),

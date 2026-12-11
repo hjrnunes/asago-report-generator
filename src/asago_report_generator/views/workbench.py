@@ -52,7 +52,7 @@ from .evidence import (
     _verdict,
     _winning_prompt,
 )
-from .stpa import lineage_html
+from .stpa import doc_section, lineage_html, risk_evidence_html, rules_html
 
 
 def _step(num: int, title: str, state: str, body: str, *, tone: str = "", tag: str = "") -> str:
@@ -74,12 +74,30 @@ def _stop_box(stage: str, status: Any, reason_html: str, tone: str, note: str = 
     )
 
 
-def _b_risks(risks: list) -> str:
+def _risk_trace(row: Any) -> str:
+    if not isinstance(row, dict) or not row.get("evidence"):
+        return ""
+    where = list(
+        dict.fromkeys(doc_section(e) for e in _list(row.get("evidence")) if isinstance(e, dict))
+    )
+    meta = (
+        f'<div class="small muted risk-where">{_e("; ".join(w for w in where[:2] if w))}'
+        f"{' (+%d more)' % (len(where) - 2) if len(where) > 2 else ''}</div>"
+        if any(where)
+        else ""
+    )
+    # Every scenario repeats its risks, so the inspector shows a few clauses; Analysis has them all.
+    return meta + risk_evidence_html(row, cap=4)
+
+
+def _b_risks(risks: list, evidence: dict | None = None) -> str:
     if not risks:
         return '<p class="muted small">No policy risks were recorded for this item.</p>'
+    evidence = evidence or {}
     rows = [
         f'<li>{_risk(r, show_slug=True)}<button type="button" class="btn-link small no-print" '
-        f'data-risk-filter="{_e(r)}" title="Show only items that test this risk">filter list</button></li>'
+        f'data-risk-filter="{_e(r)}" title="Show only items that test this risk">filter list</button>'
+        f"{_risk_trace(evidence.get(str(r)))}</li>"
         for r in risks
     ]
     head = f'<ul class="b-risks">{"".join(rows[:5])}</ul>'
@@ -88,6 +106,17 @@ def _b_risks(risks: list) -> str:
     return (
         head + f'<details class="more"><summary>Show {len(rows) - 5} more policy risks</summary>'
         f'<ul class="b-risks">{"".join(rows[5:])}</ul></details>'
+    )
+
+
+def _b_rules(s: dict) -> str:
+    rules = [r for r in _list(s.get("operational_rules")) if isinstance(r, dict)]
+    if not rules:
+        return ""
+    spans = sum(len(_list(r.get("spans"))) for r in rules)
+    return (
+        f'<details class="more"><summary>Operational rules cited ({_plural(spans, "span")})</summary>'
+        f"{rules_html(rules, limit=len(rules))}</details>"
     )
 
 
@@ -104,7 +133,7 @@ def _b_stpa(s: dict) -> str:
         f"<span>Hazards</span><span>{_hazards_html(_list(s.get('hazards')))}</span>"
         f"<span>Losses</span><span>{losses}</span>"
         f"<span>Worst-case threat</span><span>{_e(s.get('worst_case_threat')) or '<span class=muted>none recorded</span>'}</span></div>"
-        f"{lineage_html(s.get('stpa'))}"
+        f"{lineage_html(s.get('stpa'))}{_b_rules(s)}"
         f'<details class="more"><summary>STPA narrative</summary><p class="narrative">{_e(s.get("narrative"))}</p></details>'
     )
 
@@ -222,7 +251,7 @@ def _b_scenario(c: ReportContext, s: dict, pane: str) -> str:
     disp = s.get("disposition")
     risks = _list(s.get("tested_risks"))
     steps = [
-        _step(1, "Policy risks", "done", _b_risks(risks)),
+        _step(1, "Policy risks", "done", _b_risks(risks, s.get("policy_risk_evidence"))),
         _step(2, "STPA unsafe control action, hazard and threat", "done", _b_stpa(s)),
     ]
     no_verdict = "<p>Not reached: no generation ran, so no verdict exists.</p>"
@@ -389,7 +418,12 @@ def _b_scenario(c: ReportContext, s: dict, pane: str) -> str:
     return f'<article class="insp-pane" id="{pane}" hidden>{head}<ol class="stepper">{"".join(steps)}</ol></article>'
 
 
-def _b_ledger(d: dict, pane: str) -> str:
+def _ledger_evidence(c: ReportContext) -> dict:
+    rows = (c.analysis or {}).get("risk_ledger")
+    return {str(r.get("risk")): r for r in _list(rows) if isinstance(r, dict)}
+
+
+def _b_ledger(c: ReportContext, d: dict, pane: str) -> str:
     status = d.get("status")
     risks = _list(d.get("tested_risks"))
     detail = _list(d.get("detail"))
@@ -422,7 +456,7 @@ def _b_ledger(d: dict, pane: str) -> str:
         f'<span>Branch</span><span class="mono">{_e(d.get("branch_id")) or "<span class=muted>none (loss-scenario level)</span>"}</span></div>'
     )
     steps = [
-        _step(1, "Policy risks", "done", _b_risks(risks)),
+        _step(1, "Policy risks", "done", _b_risks(risks, _ledger_evidence(c))),
         _step(
             2,
             "STPA unsafe control action, hazard and threat",
@@ -537,7 +571,7 @@ def view_workbench(c: ReportContext) -> str:
             f'<span class="ri-status">{_disp_lbl(d.get("status"))}</span></span>'
             f'<span class="ri-sub">{_e(_humanize(d.get("reason")))}</span></button></li>'
         )
-        panes.append(_b_ledger(d, pane))
+        panes.append(_b_ledger(c, d, pane))
 
     present = Counter(s.get("disposition") for s in c.scenarios)
     pill_defs = [

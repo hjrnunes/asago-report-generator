@@ -293,6 +293,46 @@ def _pick(rec, keys):
     return {k: rec.get(k) for k in keys}
 
 
+def _evidence(risk):
+    """Verbatim policy clauses behind a risk, by document basename only."""
+    seen, out = set(), []
+    for e in _recs(risk, "evidence"):
+        text = str(e.get("text") or "").strip()
+        section = str(e.get("section") or "").strip()
+        if not (text or section):
+            continue
+        doc = os.path.basename(str(e.get("document") or "").rstrip("/\\"))
+        key = (doc, section, text)
+        if key in seen:
+            continue
+        seen.add(key)
+        page = e.get("page")
+        out.append(
+            {
+                "doc": doc,
+                "section": section,
+                "page": page if isinstance(page, int) and not isinstance(page, bool) else None,
+                "text": text,
+            }
+        )
+    return out
+
+
+def _span_refs(rec, spans):
+    """Resolved ``{id, text}`` for each span a record cites as evidence."""
+    refs = [e.get("ref") for e in _recs(rec, "evidence") if e.get("kind") == "span"]
+    return [
+        {"id": r, "text": spans[r]["text"]}
+        for r in dict.fromkeys(refs)
+        if r in spans and spans[r]["text"]
+    ]
+
+
+def _uca_refs(rec):
+    refs = [d.get("ref") for d in _recs(rec, "derived_from") if d.get("kind") == "record"]
+    return [r for r in dict.fromkeys(refs) if isinstance(r, str) and r.startswith("UCA-")]
+
+
 def _load_policy_risks(run_dir):
     """Slim projection of ``01-risks/risks.json``: risk identities, never chunks or LLM calls."""
     data = _json(os.path.join(run_dir, "01-risks", "risks.json"))
@@ -316,7 +356,11 @@ def _load_policy_risks(run_dir):
             "model": data.get("model") or meta.get("model"),
             "retrieval_stats": {k: stats[k] for k in _RETRIEVAL_STATS if k in stats},
             "risks": [
-                _pick(r, ("risk_id", "risk_name", "taxonomy"))
+                {
+                    **_pick(r, ("risk_id", "risk_name", "taxonomy", "grounding_confidence")),
+                    "accepted_by": r.get("accepted_by"),
+                    "evidence": _evidence(r),
+                }
                 for r in _recs(data, "risks")
                 if r.get("risk_id")
             ],
@@ -355,8 +399,8 @@ def _findings_by_rule(findings):
 def _load_stpa_analysis(run_dir):
     """Slim projection of ``02-analysis/analysis.json``.
 
-    The heavy working arrays (spans, questions, answers, risk attributions) stay
-    behind; the joins templates would otherwise repeat (observability onto
+    The heavy working arrays (questions, answers, risk attributions) stay
+    behind and only the use-case spans that records cite are resolved; the joins templates would otherwise repeat (observability onto
     requirements, controller constraints onto UCAs, seeds and causal factors onto
     loss scenarios) happen here once.
     """
@@ -371,6 +415,18 @@ def _load_stpa_analysis(run_dir):
     constraints = {r.get("uca"): r.get("statement") for r in _recs(snap, "controller_constraints")}
     seed_uca = {r.get("id"): r.get("derived_from_uca") for r in _recs(snap, "seeds")}
     factor_adv = {r.get("id"): r.get("adversary") for r in _recs(snap, "causal_factors")}
+
+    spans = {
+        r["id"]: {
+            "id": r["id"],
+            "document": os.path.basename(str(r.get("document") or "")),
+            "text": str(r.get("text") or "").strip(),
+        }
+        for r in _recs(snap, "spans")
+        if r.get("id")
+    }
+
+    traces = {r.get("id"): r.get("traces_to") for r in _recs(snap, "responsibilities")}
 
     def uniq(values):
         return [v for v in dict.fromkeys(values) if v]
@@ -456,11 +512,21 @@ def _load_stpa_analysis(run_dir):
         "requirements": [
             {
                 **_pick(r, ("id", "loss_scenarios", "statement", "direction", "role")),
+                "derived_from_ucas": _uca_refs(r),
+                "spans": _span_refs(r, spans),
                 **_pick(
                     obs.get(r.get("id")) or {}, ("evidence_kind", "observation_role", "completion")
                 ),
             }
             for r in _recs(snap, "requirements")
+        ],
+        "responsibility_constraints": [
+            {
+                **_pick(r, ("id", "responsibility", "statement", "basis")),
+                "traces_to": _strs(traces.get(r.get("responsibility"))),
+                "spans": _span_refs(r, spans),
+            }
+            for r in _recs(snap, "responsibility_constraints")
         ],
         "risk_dispositions": [
             _pick(r, ("id", "risk", "status", "losses", "reason"))

@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from .analysis_model import interpret_analysis, scenario_lineage
+from .analysis_model import interpret_analysis, scenario_lineage, scenario_policy_trace
 from .loader import display_name
 from .tiers import REPLY_FINDING_LABEL, TIER_LABEL, count_tiers, tier_rank
 
@@ -875,6 +875,11 @@ def interpret_envelopes(bundle, target_name=None):
     }
     risk_matrix = _risk_matrix(scenarios, deferred_entries)
     analysis = interpret_analysis(bundle.get("envelopes"), risk_matrix, scenarios)
+    sections, rules = [], []
+    if analysis is not None:
+        sections = analysis.pop("policy_sections")
+        rules = analysis.pop("operational_rules")
+        scenarios = [{**s, **scenario_policy_trace(s, analysis, rules)} for s in scenarios]
     if analysis is not None and analysis["has_stpa"]:
         scenarios = [{**s, "stpa": scenario_lineage(s, analysis)} for s in scenarios]
     run = bundle.get("run") or {}
@@ -904,4 +909,6 @@ def interpret_envelopes(bundle, target_name=None):
     # Bundles without map/analyse output keep the exact model shape they always had.
     if analysis is not None:
         model["analysis"] = analysis
+        model["policy_sections"] = sections
+        model["operational_rules"] = rules
     return model

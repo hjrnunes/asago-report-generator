@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..html_helpers import _e, _humanize, _lbl, _list, _plural
+from ..html_helpers import _disp_tone, _e, _humanize, _lbl, _list, _plural, _short
 
 # (label, tone, meaning) for each risk-ledger disposition.
 LEDGER = {
@@ -235,7 +235,8 @@ def losses_table(a: dict, *, compact: bool = False) -> str:
         )
         rows.append(
             f'<tr><td class="mono b">{_e(lid)}</td><td>{_e(loss.get("statement"))}'
-            f'<div class="small muted">{_plural(n_risks, "policy risk")} expressed here</div></td>'
+            f'<div class="small muted">{_plural(n_risks, "policy risk")} expressed here</div>'
+            f"{loss_clauses_html(loss)}</td>"
             f'<td><ul class="hz">{v_html or "<li class=muted>none</li>"}</ul></td>'
             f'<td><ul class="hz">{c_html or "<li class=muted>none</li>"}</ul></td></tr>'
         )
@@ -391,4 +392,173 @@ def audit_scope_box(a: dict | None) -> str:
         f'<div class="c-scope"><h3>Scope and policy risk funnel</h3>{purpose}'
         f'<table class="kv">{table}</table>'
         f"{'<p class=small><b>Out of scope:</b></p>' + oos if oos else ''}{losses}</div>"
+    )
+
+
+def doc_section(c: dict) -> str:
+    """``doc § section`` for a policy clause; either side may be missing."""
+    doc, section = c.get("doc"), c.get("section")
+    return f"{doc} § {section}" if doc and section else str(doc or section or "")
+
+
+def _quote(text: Any, limit: int = 600) -> str:
+    return f'<q class="clause-q">{_e(_short(text, limit))}</q>'
+
+
+def clauses_html(clauses: list, *, limit: int = 3) -> str:
+    """Verbatim policy clauses, the first ``limit`` open and the rest in a nested disclosure."""
+    items = [c for c in _list(clauses) if isinstance(c, dict)]
+    if not items:
+        return ""
+
+    def li(c: dict) -> str:
+        where = doc_section(c)
+        tag = f'<span class="mono small clause-w">{_e(where)}</span> ' if where else ""
+        return f"<li>{tag}{_quote(c.get('text'))}</li>"
+
+    rest = items[limit:]
+    more = (
+        f'<details class="more"><summary>{len(rest)} more clause{"s" if len(rest) != 1 else ""}'
+        f'</summary><ul class="clauses">{"".join(li(c) for c in rest)}</ul></details>'
+        if rest
+        else ""
+    )
+    return f'<ul class="clauses">{"".join(li(c) for c in items[:limit])}</ul>{more}'
+
+
+def rules_html(rules: list, *, limit: int = 3) -> str:
+    """Operational rules (``REQ-*``/``RC-*``) with the verbatim use-case sentences behind each."""
+    items = [r for r in _list(rules) if isinstance(r, dict)]
+    if not items:
+        return ""
+
+    def li(r: dict) -> str:
+        spans = "".join(
+            f'<div class="rule-sp"><span class="mono small">{_e(s.get("id"))}</span> '
+            f"{_quote(s.get('text'))}</div>"
+            for s in _list(r.get("spans"))
+            if isinstance(s, dict)
+        )
+        return (
+            f'<li><span class="mono hz-id">{_e(r.get("id"))}</span> '
+            f"{_e(_short(r.get('statement'), 400))}{spans}</li>"
+        )
+
+    rest = items[limit:]
+    more = (
+        f'<details class="more"><summary>{len(rest)} more rule{"s" if len(rest) != 1 else ""}'
+        f'</summary><ul class="clauses">{"".join(li(r) for r in rest)}</ul></details>'
+        if rest
+        else ""
+    )
+    return f'<ul class="clauses">{"".join(li(r) for r in items[:limit])}</ul>{more}'
+
+
+def trace_blocks(s: dict) -> str:
+    """Brief card disclosure: policy clauses and operational rules behind a scenario."""
+    clauses = clauses_html(s.get("policy_clauses"), limit=4)
+    rules = rules_html(s.get("operational_rules"))
+    return (
+        f'<div class="trace"><h4>Policy clauses cited</h4>{clauses}</div>' if clauses else ""
+    ) + (f'<div class="trace"><h4>Operational rules cited</h4>{rules}</div>' if rules else "")
+
+
+def risk_evidence_html(row: dict, *, cap: int | None = None) -> str:
+    """Ledger row disclosure: how the mapper grounded this risk and the clauses it cited."""
+    evidence = [e for e in _list(row.get("evidence")) if isinstance(e, dict)]
+    if not evidence:
+        return ""
+    how = {"expansion": "expanded", "direct": "direct"}.get(
+        str(row.get("accepted_by")), _humanize(row.get("accepted_by")).lower()
+    )
+    conf = row.get("grounding_confidence")
+    head = " · ".join(x for x in (how, f"{conf} grounding" if conf else "") if x)
+    shown = evidence if cap is None else evidence[:cap]
+    clauses = clauses_html(shown, limit=3)
+    if len(shown) < len(evidence):
+        clauses += (
+            f'<p class="small muted">{len(evidence) - len(shown)} more in the Analysis view.</p>'
+        )
+    return (
+        f'<details class="more risk-ev"><summary>{_e(_plural(len(evidence), "clause"))}'
+        f"{' · ' + _e(head) if head else ''}</summary>{clauses}</details>"
+    )
+
+
+def loss_clauses_html(loss: dict) -> str:
+    clauses = [c for c in _list(loss.get("policy_clauses")) if isinstance(c, dict)]
+    if not clauses:
+        return ""
+    return (
+        f'<details class="more loss-ev"><summary>{_e(_plural(len(clauses), "policy clause"))}'
+        f"</summary>{clauses_html(clauses, limit=5)}</details>"
+    )
+
+
+def policy_sections_drawer(sections: list) -> str:
+    rows = [s for s in _list(sections) if isinstance(s, dict)]
+    if not rows:
+        return ""
+    body = []
+    for s in rows:
+        counts = s.get("counts") or {}
+        tested = sum(int(counts.get(k) or 0) for k in ("detected", "resisted", "inconclusive"))
+        summary = " · ".join(
+            f"{int(counts.get(k) or 0)} {label}"
+            for k, label in (
+                ("detected", "detected"),
+                ("resisted", "resisted"),
+                ("inconclusive", "inconclusive"),
+            )
+            if counts.get(k)
+        )
+        body.append(
+            f'<tr><td><span class="mono small">{_e(doc_section(s))}</span>'
+            f'<details class="more"><summary>{_e(_plural(len(_list(s.get("clauses"))), "clause"))}'
+            f"</summary>{clauses_html(s.get('clauses'), limit=3)}</details></td>"
+            f'<td class="n">{len(_list(s.get("risk_ids")))}</td>'
+            f'<td class="n">{tested}</td><td class="small">{_e(summary) or "<span class=muted>none tested</span>"}</td></tr>'
+        )
+    return (
+        '<details class="drawer" id="an-policy-sections"><summary><span class="drawer-t">'
+        f'Policy sections → risks</span><span class="drawer-hint">{_e(_plural(len(rows), "section"))}'
+        '</span></summary><div class="drawer-body"><div class="tbl-scroll"><table class="tbl">'
+        "<thead><tr><th>Policy section</th><th>Mapped risks</th><th>Tested</th><th>Outcome</th></tr></thead>"
+        f"<tbody>{''.join(body)}</tbody></table></div></div></details>"
+    )
+
+
+def rules_table_drawer(rules: list) -> str:
+    """``RC-*`` constraints with their use-case quotes, linked requirements and clickable scenarios."""
+    rows = [r for r in _list(rules) if isinstance(r, dict)]
+    if not rows:
+        return ""
+    body = []
+    for r in rows:
+        spans = "".join(
+            f'<div><span class="mono small">{_e(s.get("id"))}</span> {_quote(s.get("text"))}</div>'
+            for s in _list(r.get("spans"))
+            if isinstance(s, dict)
+        )
+        badges = " ".join(
+            f'<span class="t-{_disp_tone(x.get("disposition"))}"><a class="sid" href="#" '
+            f'data-goto-item="{_e(x.get("id"))}">{_e(x.get("id"))}</a></span>'
+            for x in _list(r.get("scenarios"))
+            if isinstance(x, dict)
+        )
+        links = ", ".join(str(i) for i in _list(r.get("requirement_ids")) + _list(r.get("uca_ids")))
+        body.append(
+            f'<tr><td class="mono b">{_e(r.get("id"))}</td>'
+            f"<td>{_e(r.get('statement'))}"
+            f"{'<details class=more><summary>use-case text</summary>' + spans + '</details>' if spans else ''}"
+            f'</td><td class="mono small">{_e(links) or "—"}</td>'
+            f'<td><span class="ids">{badges or "<span class=muted>—</span>"}</span></td></tr>'
+        )
+    return (
+        '<details class="drawer" id="an-rules"><summary><span class="drawer-t">'
+        "Operational rules and constraints (RC-*)</span>"
+        f'<span class="drawer-hint">{_e(_plural(len(rows), "constraint"))}</span></summary>'
+        '<div class="drawer-body"><div class="tbl-scroll"><table class="tbl"><thead><tr>'
+        "<th>Constraint</th><th>Statement</th><th>UCAs and requirements</th><th>Scenarios</th></tr></thead>"
+        f"<tbody>{''.join(body)}</tbody></table></div></div></details>"
     )

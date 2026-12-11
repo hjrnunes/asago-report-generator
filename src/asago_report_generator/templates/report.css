@@ -446,3 +446,8 @@ table.kv{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:fixed
   .gens{grid-template-columns:minmax(0,1fr)}
   .foot{margin:16px 0 0}
 }
+.clauses{list-style:none;margin:4px 0 0;padding:0}.clauses li{margin-bottom:5px}
+.clause-q{color:#383838;font-size:12.5px;quotes:"\201C" "\201D"}.clause-w{color:var(--fg2);margin-right:4px}
+.rule-sp{margin:2px 0 0 12px;font-size:12.5px}.risk-where{margin-top:2px}
+.trace{margin-top:10px}.trace h4{margin-bottom:2px}
+.risk-ev>summary,.loss-ev>summary{font-size:12px}

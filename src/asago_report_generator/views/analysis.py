@@ -15,7 +15,10 @@ from .stpa import (
     losses_table,
     obs_bar,
     out_of_scope_html,
+    policy_sections_drawer,
     risk_counts,
+    risk_evidence_html,
+    rules_table_drawer,
     scope,
     status_pills,
     stpa_funnel,
@@ -330,7 +333,8 @@ def _ledger(a: dict) -> str:
                     reason,
                     LEDGER.get(disp, ("",))[0],
                 ),
-                f'<td class="risk-cell" title="{_e(r.get("risk_name"))}">{_risk(r.get("risk"), show_slug=True)}</td>'
+                f'<td class="risk-cell" title="{_e(r.get("risk_name"))}">{_risk(r.get("risk"), show_slug=True)}'
+                f"{risk_evidence_html(r)}</td>"
                 f"<td>{ledger_lbl(disp)}</td><td>{analysis}</td><td>{stpa}</td>"
                 f"<td>{_scenario_links(_list(r.get('scenario_ids')))}</td><td>{reason_html}</td>",
                 hidden=bool(current) and disp not in CARRIED,
@@ -421,7 +425,10 @@ def view_analysis(c: ReportContext) -> str:
             "an-losses",
             "Losses, hazards and system constraints",
             "Each loss with the hazards (system vulnerabilities) that lead to it and the constraints that address them.",
-            '<div class="card an-card">' + losses_table(a) + "</div>",
+            '<div class="card an-card">'
+            + losses_table(a)
+            + "</div>"
+            + rules_table_drawer(c.model.get("operational_rules")),
         )
         if has_stpa
         else "",
@@ -449,7 +456,7 @@ def view_analysis(c: ReportContext) -> str:
             "an-ledger",
             "Policy risk disposition ledger",
             "One disposition per policy risk. Untested and outside-boundary risks stay out of the way until you select them.",
-            _ledger(a),
+            policy_sections_drawer(c.model.get("policy_sections")) + _ledger(a),
         ),
         f'<section class="a-sec">{_diagnostics(a)}</section>' if has_stpa else "",
     ]

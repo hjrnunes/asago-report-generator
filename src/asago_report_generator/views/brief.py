@@ -54,7 +54,7 @@ from .evidence import (
     _winning_prompt,
 )
 from .funnel import funnel_html
-from .stpa import brief_scope_card, gate_banner
+from .stpa import brief_scope_card, gate_banner, trace_blocks
 
 
 def _stpa_more(s: dict, *, gens_other: str = "") -> str:
@@ -68,7 +68,7 @@ def _stpa_more(s: dict, *, gens_other: str = "") -> str:
         f"<h4>Losses</h4><p>{losses}</p>"
         f"<h4>Policy risks</h4>{_risk_inline(_list(s.get('tested_risks')), limit=12)}</div>"
         f'<div><h4>STPA narrative</h4><p class="narrative">{_e(s.get("narrative")) or "<span class=muted>none recorded</span>"}</p></div>'
-        "</div>" + gens_other
+        "</div>" + trace_blocks(s) + gens_other
     )
 
 
