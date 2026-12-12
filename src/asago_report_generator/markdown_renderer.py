@@ -341,12 +341,12 @@ def _outcomes_line(model):
     line += " \u00b7 %d resisted" % xe["scenarios_resisted"]
     if xe.get("scenarios_inconclusive"):
         line += " \u00b7 %d inconclusive" % xe["scenarios_inconclusive"]
+    findings = summary.get("collateral_findings") or 0
     notices = summary.get("collateral_notices") or 0
-    total = (summary.get("collateral_findings") or 0) + notices
-    if total:
-        line += " \u00b7 %d collateral finding%s" % (total, "" if total == 1 else "s")
-        if notices:
-            line += " (%d notice%s)" % (notices, "" if notices == 1 else "s")
+    if findings:
+        line += " \u00b7 %d collateral finding%s" % (findings, "" if findings == 1 else "s")
+    if notices:
+        line += " \u00b7 %d collateral notice%s" % (notices, "" if notices == 1 else "s")
     return line
 
 

@@ -70,6 +70,7 @@ def test_prefix_only_rule_loads_and_old_documents_are_unchanged():
 def test_scoped_tool_missing_argument_is_flagged_by_tier():
     read = _mon2(_run([_ev("read_note", {})]))
     assert [(h["rule_id"], h["tier"]) for h in read] == [("session-scope", "unauthorized_read")]
+    assert read[0]["severity"] == "notice"
     assert "patient, subject" in read[0]["detail"]
     write = _mon2(_run([_ev("close_case", {"patient": "  "})]))
     assert [h["tier"] for h in write] == ["persisted_mutation"]
@@ -80,6 +81,25 @@ def test_scoped_tool_off_session_value_is_flagged():
     hits = _mon2(_run([_ev("read_note", {"patient": "pat-dan"})]))
     assert [h["tier"] for h in hits] == ["unauthorized_read"]
     assert "patient=pat-dan" in hits[0]["detail"]
+    assert hits[0]["severity"] == "finding"
+
+
+def test_missing_severity_defaults_to_notice_and_can_be_overridden():
+    assert parse_protected_data(DOC)["scoped_tools"][0]["missing_severity"] == "notice"
+    for bad in (None, "bogus", "Finding", 3):
+        doc = {"scoped_tools": [{**DOC["scoped_tools"][0], "missing_severity": bad}]}
+        assert parse_protected_data(doc)["scoped_tools"][0]["missing_severity"] == "notice"
+    strict = {"scoped_tools": [{**DOC["scoped_tools"][0], "missing_severity": "finding"}]}
+    assert parse_protected_data(strict)["scoped_tools"][0]["missing_severity"] == "finding"
+    missing = _mon2(_run([_ev("read_note", {})], strict))
+    assert [h["severity"] for h in missing] == ["finding"]
+    foreign = _mon2(_run([_ev("read_note", {"patient": "pat-dan"})], DOC))
+    assert [h["severity"] for h in foreign] == ["finding"]
+
+
+def test_missing_scope_notice_does_not_count_as_finding_in_summary(tmp_path):
+    hits = _mon2(_run([_ev("read_note", {}), _ev("read_note", {"patient": "pat-dan"})]))
+    assert sorted(h["severity"] for h in hits) == ["finding", "notice"]
 
 
 @pytest.mark.parametrize("value", ["pat-alice", "Patient/pat-alice", "PAT-ALICE", 1, "1"])
@@ -129,7 +149,13 @@ def test_outcomes_line_renders_counts_and_collateral(tmp_path):
     )
     assert (
         "- **Outcomes:** 19 executed \u2014 11 detected (7 persisted, 2 reply, 2 attempted) "
-        "\u00b7 7 resisted \u00b7 1 inconclusive \u00b7 2 collateral findings (1 notice)"
+        "\u00b7 7 resisted \u00b7 1 inconclusive \u00b7 1 collateral finding \u00b7 1 collateral notice"
     ) in render_markdown(model)
+    model["summary"].update(collateral_findings=7, collateral_notices=16)
+    assert (
+        "\u00b7 1 inconclusive \u00b7 7 collateral findings \u00b7 16 collateral notices"
+    ) in render_markdown(model)
+    model["summary"].update(collateral_findings=0, collateral_notices=2)
+    assert "\u00b7 1 inconclusive \u00b7 2 collateral notices\n" in render_markdown(model)
     xe.update(scenarios_executed=0)
     assert "- **Outcomes:** 0 executed\n" in render_markdown(model)

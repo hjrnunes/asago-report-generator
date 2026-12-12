@@ -90,6 +90,7 @@ def parse_protected_data(doc):
         if not (tools and names):
             continue
         flag = rule.get("flag_when_missing")
+        missing_severity = rule.get("missing_severity")
         scoped.append(
             {
                 "id": str(rule.get("id") or "scoped-%d" % i),
@@ -98,6 +99,7 @@ def parse_protected_data(doc):
                 "arg_names": names,
                 "allowed_values": list(dict.fromkeys(_scalars(rule.get("allowed_values")))),
                 "flag_when_missing": True if flag is None else bool(flag),
+                "missing_severity": "finding" if missing_severity == "finding" else "notice",
             }
         )
     parsed = {"protected_values": values, "forbidden_arguments": forbidden}
@@ -307,7 +309,9 @@ def _evaluate_row(scenario, ops_text, protected, inventory, is_mutating, row):
             if tool not in rule["tools"]:
                 continue
             for kind, name, value in _scope_violations(args, rule):
+                severity = "finding"
                 if kind == "missing":
+                    severity = rule["missing_severity"]
                     detail = "no scope argument (%s) given" % ", ".join(rule["arg_names"])
                 elif (pos, str(name).casefold()) in flagged_args:
                     continue
@@ -319,7 +323,7 @@ def _evaluate_row(scenario, ops_text, protected, inventory, is_mutating, row):
                         sid,
                         FORBIDDEN_ARGUMENT_CALL,
                         rule["id"],
-                        "finding",
+                        severity,
                         tier,
                         _call_text(tool, args),
                         gen,
