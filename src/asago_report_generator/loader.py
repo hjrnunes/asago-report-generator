@@ -670,6 +670,9 @@ def _first_value(values):
     return None
 
 
+_PLACEHOLDER_MODELS = {"unknown", "none", "null", "n/a", "na", "unused", "-"}
+
+
 def _run_settings(path, run_meta, configs=None):
     """Target model and generations per scenario: deployment configs first, then RUN.yaml."""
     configs = _as_configs(_deployment_configs(path, run_meta) if configs is None else configs)
@@ -677,10 +680,16 @@ def _run_settings(path, run_meta, configs=None):
     runs = [c["run"] for c in configs if isinstance(c.get("run"), dict)]
     assigned = run_meta.get("model_assignments")
     assigned = assigned if isinstance(assigned, dict) else {}
-    model = _first_value(
-        [p.get("target_name") for p in plugins]
-        + [run_meta.get("target_model"), assigned.get("target")]
-    )
+    plugin_names = [p.get("target_name") for p in plugins]
+    declared = run_meta.get("target_model")
+    if isinstance(declared, str) and declared.strip().casefold() in _PLACEHOLDER_MODELS:
+        declared = None
+    # An explicit RUN.yaml target_model names the model under test; a deployment config shared
+    # across several target runs would otherwise report the wrong one.
+    if isinstance(declared, str) and declared.strip():
+        model = _first_value([declared, assigned.get("target")] + plugin_names)
+    else:
+        model = _first_value(plugin_names + [declared, assigned.get("target")])
     generations = _first_value([r.get("generations") for r in runs] + [run_meta.get("generations")])
     return model, generations
 

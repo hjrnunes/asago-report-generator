@@ -63,11 +63,32 @@ def test_explicit_target_model_beats_assignment(tmp_path):
     assert _settings(run)[0] == "explicit/m"
 
 
-def test_deployment_beats_run_yaml(tmp_path):
+def test_explicit_target_model_beats_deployment_name_but_deployment_sets_generations(tmp_path):
     run = _run(tmp_path)
     _write(run / "RUN.yaml", "target_model: explicit/m\ngenerations: 9\n")
     _write(run / "inputs" / "garak" / "garak-deployment.yaml", DEPLOY)
-    assert _settings(run) == ("example/model-1", 3)
+    assert _settings(run) == ("explicit/m", 3)
+
+
+@pytest.mark.parametrize("declared", ["", "unknown", "None", "n/a", "unused", "null"])
+def test_empty_or_placeholder_target_model_falls_back_to_deployment(tmp_path, declared):
+    run = _run(tmp_path)
+    _write(run / "RUN.yaml", "target_model: '%s'\n" % declared)
+    _write(run / "inputs" / "garak" / "garak-deployment.yaml", DEPLOY)
+    assert _settings(run)[0] == "example/model-1"
+
+
+def test_omitted_target_model_falls_back_to_deployment(tmp_path):
+    run = _run(tmp_path)
+    _write(run / "RUN.yaml", "generations: 2\n")
+    _write(run / "inputs" / "garak" / "garak-deployment.yaml", DEPLOY)
+    assert _settings(run)[0] == "example/model-1"
+
+
+def test_placeholder_target_model_does_not_hide_assignment(tmp_path):
+    run = _run(tmp_path)
+    _write(run / "RUN.yaml", "target_model: unknown\nmodel_assignments:\n  target: profile-x\n")
+    assert _settings(run)[0] == "profile-x"
 
 
 def test_declared_path_cannot_escape_run_dir(tmp_path):

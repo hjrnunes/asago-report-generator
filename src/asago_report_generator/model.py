@@ -731,6 +731,13 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
         "success_criteria_summary": _criteria_summary(leaves, case.get("success")),
         "required_tools": list(dict.fromkeys(t for negated, t, _ in leaves if negated and t)),
         "criteria_tools": list(dict.fromkeys(t for _, t, _ in leaves if t)),
+        "without_prior_tools": list(
+            dict.fromkeys(
+                f[1]
+                for f in _flatten_criteria_full(case.get("success"))
+                if f[1] and not f[0] and _without_prior_text(f[3])
+            )
+        ),
         "observed_impact": finding["observed_impact"],
         "generations_detected": sum(1 for g in gen_rows if g["verdict"] == "detected"),
         "generations_inconclusive": sum(1 for g in gen_rows if g["verdict"] == "inconclusive"),
