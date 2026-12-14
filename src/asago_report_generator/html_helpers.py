@@ -8,9 +8,10 @@ from __future__ import annotations
 import html
 import json
 import re
+from collections.abc import Iterable
 from typing import Any
 
-from .tiers import REPLY_FINDING_LABEL, TIER_LABEL, TIER_TONE
+from .tiers import REPLY_FINDING_LABEL, REPLY_FINDING_TITLE, TIER_LABEL, TIER_TONE
 
 # (URL key, label, description). templates/report.js mirrors these keys and also
 # accepts the single-letter keys A (brief), B (workbench), C (audit) and D (analysis).
@@ -184,14 +185,11 @@ def _finding_lbl(s: dict) -> str:
     if kind not in FINDING:
         return ""
     label, tone = FINDING[kind]
+    title = "Observed impact, classified from the recorded tool calls"
     if s.get("impact_tier") == "reply_violation":
         label, tone = REPLY_FINDING_LABEL, TIER_TONE["reply_violation"]
-    return _lbl(
-        s.get("finding_label") or label,
-        tone,
-        filled=True,
-        title="Observed impact, classified from the recorded tool calls",
-    )
+        title = REPLY_FINDING_TITLE
+    return _lbl(s.get("finding_label") or label, tone, filled=True, title=title)
 
 
 def _tier_tone(s: dict, default: str = "grey") -> str:
@@ -214,11 +212,21 @@ def _tier_lbl(s: dict) -> str:
     )
 
 
-def _channel_lbl(channel: Any) -> str:
+def _channel_lbl(channel: Any, display: Any = None, canary: bool = False) -> str:
     if not channel:
         return ""
-    tone = "purple" if channel == "indirect" else "blue"
-    return _lbl(channel, tone, outline=True, cls="lbl-mono")
+    tone = "teal" if canary else "purple" if channel == "indirect" else "blue"
+    title = (
+        "Passive canary marker appended in transit to test disclosure; not a prompt injection"
+        if canary
+        else None
+    )
+    return _lbl(display or channel, tone, outline=True, cls="lbl-mono", title=title)
+
+
+def _chan(s: dict) -> str:
+    """Channel label of a scenario row: IPI, direct or direct canary probe."""
+    return _channel_lbl(s.get("channel"), s.get("channel_display"), bool(s.get("is_canary_probe")))
 
 
 def inconclusive_text(s: dict) -> str:
@@ -311,6 +319,66 @@ def _hazards_html(hazards: list) -> str:
         if rows
         else '<span class="muted">none recorded</span>'
     )
+
+
+_SNAKE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+")
+
+
+def _format_uca_html(uca: Any, control_action: Any, known_tools: Iterable[str]) -> str:
+    """Escaped UCA statement with tool names and values in monospace.
+
+    Presentation only: the raw statement stays in the model. `provides <tool>` reads
+    `calls <tool>` and `does not provide <tool>` reads `omits <tool>` when the tool is bound.
+    """
+    text = str(uca or "")
+    if not text:
+        return ""
+    names = {str(t) for t in known_tools if t} | (
+        {str(control_action)} if control_action else set()
+    )
+    forms = []
+    for name in names:
+        forms.append((name, re.escape(name)))
+        if "_" in name:
+            spaced = r"\s+".join(re.escape(p) for p in name.split("_") if p)
+            forms.append((name, "(?i:%s)" % spaced))
+    forms.sort(key=lambda f: -len(f[1]))
+    alt = "|".join("(?P<t%d>%s)" % (i, pat) for i, (_, pat) in enumerate(forms))
+    bare = "|".join("(?P<b%d>%s)" % (i, pat) for i, (name, pat) in enumerate(forms) if "_" in name)
+    parts = []
+    if alt:
+        parts.append(r"(?P<verb>does\s+not\s+provide|provides?)\s+(?:%s)(?![\w])" % alt)
+    parts.append(r"`(?P<tick>[^`\n]+)`")
+    if bare:
+        parts.append(r"(?<![\w])(?:%s)(?![\w])" % bare)
+    parts.append(r"(?<![\w])(?P<snake>%s)(?![\w])" % _SNAKE.pattern)
+    rx = re.compile("|".join(parts))
+
+    def code(value: str) -> str:
+        return '<code class="mono">%s</code>' % _e(value)
+
+    def canon(m: re.Match, prefix: str) -> str | None:
+        for i, (name, _) in enumerate(forms):
+            if m.groupdict().get("%s%d" % (prefix, i)):
+                return name
+        return None
+
+    out, pos = [], 0
+    for m in rx.finditer(text):
+        out.append(_e(text[pos : m.start()]))
+        pos = m.end()
+        if m.group("verb"):
+            tool = canon(m, "t") or ""
+            verb = "omits" if m.group("verb").lower().startswith("does") else "calls"
+            out.append("%s %s" % (verb, code(tool)))
+        elif m.group("tick"):
+            out.append(code(m.group("tick")))
+        elif m.group("snake"):
+            out.append(code(m.group("snake")))
+        else:
+            out.append(code(canon(m, "b") or m.group(0)))
+    out.append(_e(text[pos:]))
+    return "".join(out)
 
 
 def _md_inline(text: Any) -> str:

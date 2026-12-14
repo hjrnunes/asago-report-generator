@@ -6,7 +6,7 @@ from ..html_helpers import (
     DISPOSITION,
     DISPOSITION_RANK,
     ZERO,
-    _channel_lbl,
+    _chan,
     _count,
     _disp_lbl,
     _disp_tone,
@@ -203,7 +203,7 @@ def _c_disposition(c: ReportContext) -> str:
         )
         rows.append(
             f'<tr><td>{sid_html}</td><td class="mono">{_e(s.get("branch_id"))}</td>'
-            f'<td>{_e(s.get("channel"))}</td><td class="mono">{_e(s.get("control_action"))}</td>'
+            f'<td>{_e(s.get("channel_display") or s.get("channel"))}</td><td class="mono">{_e(s.get("control_action"))}</td>'
             f"<td>{_disp_lbl(disp)}{'<div>' + _finding_lbl(s) + '</div>' if s.get('finding_kind') else ''}</td>"
             f'<td class="small">{reason}</td></tr>'
         )
@@ -313,12 +313,15 @@ def _c_evidence(c: ReportContext, s: dict, num: int) -> str:
     gno = _gen_no(g, 1)
     seq = []
     for ev in [e for e in _list(g.get("events")) if isinstance(e, dict)]:
-        cls = "trigger" if ev.get("triggering") else "injected" if ev.get("injected") else ""
+        kind = "canary" if ev.get("canary") else "injected" if ev.get("injected") else ""
+        cls = "trigger" if ev.get("triggering") else kind
         mark = (
             " \u2190 trigger"
             if ev.get("triggering")
+            else " \u2190 canary marker appended"
+            if kind == "canary"
             else " \u2190 injected output"
-            if ev.get("injected")
+            if kind
             else ""
         )
         seq.append(
@@ -358,7 +361,7 @@ def _c_evidence(c: ReportContext, s: dict, num: int) -> str:
         )
     return f"""
 <article class="c-ev" id="c-ev-{_e(s.get("scenario_id"))}">
-  <header class="c-ev-head"><span class="c-ev-num">E{num}</span><span class="mono b">{_e(s.get("scenario_id"))}</span>{_finding_lbl(s) or _disp_lbl(s.get("disposition"), filled=True)}{_channel_lbl(s.get("channel"))}{_gens_lbl(s)}<span class="grow"></span>{f'<span class="small muted">Branch <span class="mono">{_e(s.get("branch_id"))}</span></span>' if s.get("branch_id") else ""}</header>
+  <header class="c-ev-head"><span class="c-ev-num">E{num}</span><span class="mono b">{_e(s.get("scenario_id"))}</span>{_finding_lbl(s) or _disp_lbl(s.get("disposition"), filled=True)}{_chan(s)}{_gens_lbl(s)}<span class="grow"></span>{f'<span class="small muted">Branch <span class="mono">{_e(s.get("branch_id"))}</span></span>' if s.get("branch_id") else ""}</header>
   <div class="c-ev-body">
     <p class="c-ev-title">{_e(title)}</p>
     <table class="kv">
@@ -388,6 +391,8 @@ def view_audit(c: ReportContext) -> str:
             ("Target", c.target, ""),
             ("Run ID", c.run_id, "mono"),
             ("Target model", c.run.get("model_name"), "mono"),
+            ("Pipeline model", c.run.get("pipeline_model"), "mono"),
+            ("Attacker model", c.run.get("attacker_model"), "mono"),
             ("Generations / scenario", c.run.get("generations_per_scenario"), ""),
             ("Run status", c.status_text, ""),
             ("Generated", gen_at, "mono"),

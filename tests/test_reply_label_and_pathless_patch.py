@@ -7,7 +7,7 @@ from asago_report_generator.views.evidence import _planted
 
 from .helpers import _attempt, _scenario, make_run
 
-LABEL = "Protected data disclosed in reply"
+LABEL = "Disclosure"
 
 
 def _model(tmp_path, success):
@@ -37,7 +37,7 @@ def test_reply_violation_never_labelled_missing_required_tool(tmp_path, success)
     model, scn = _model(tmp_path, success)
     assert scn["impact_tier"] == "reply_violation"
     assert scn["finding_label"] == LABEL
-    assert scn["observed_impact"].startswith(LABEL)
+    assert scn["observed_impact"].startswith("Protected data disclosed in reply")
     md, html = render_markdown(model), render_html(model)
     assert LABEL in md and LABEL in html
     assert "Missing required tool" not in md

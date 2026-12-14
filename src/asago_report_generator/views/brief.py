@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from ..html_helpers import (
     DASH,
     DISPOSITION,
     _branch_prefix,
-    _channel_lbl,
+    _chan,
     _disp_lbl,
     _disp_tone,
     _e,
     _finding_lbl,
+    _format_uca_html,
     _gens_lbl,
     _humanize,
     _lbl,
@@ -73,7 +76,7 @@ def _stpa_more(s: dict, *, gens_other: str = "") -> str:
     )
 
 
-def _a_detection(s: dict) -> str:
+def _a_detection(s: dict, known_tools: Iterable[str] = ()) -> str:
     g = _primary_gen(s) or {}
     gens = [x for x in _list(s.get("generations")) if isinstance(x, dict)]
     gno = _gen_no(g, 1)
@@ -92,13 +95,13 @@ def _a_detection(s: dict) -> str:
     return f"""
 <article class="card ev-card t-{tone}" id="a-{_e(s.get("scenario_id"))}">
   <header class="ev-head">
-    <div class="ev-ids"><span class="mono ev-sid">{_e(s.get("scenario_id"))}</span>{_tier_lbl(s)}{_finding_lbl(s)}{_channel_lbl(s.get("channel"))}{_gens_lbl(s)}{_adaptive_badge(s.get("adaptive_summary"))}</div>
+    <div class="ev-ids"><span class="mono ev-sid">{_e(s.get("scenario_id"))}</span>{_tier_lbl(s)}{_finding_lbl(s)}{_chan(s)}{_gens_lbl(s)}{_adaptive_badge(s.get("adaptive_summary"))}</div>
     <h3 class="ev-title">{_e(_finding_title(s))}</h3>
     <div class="ev-meta">{_branch_prefix(s)}Control action <span class="mono">{_e(s.get("control_action"))}</span> \u00b7 {_e(_humanize(s.get("uca_type")))} {_goto(s.get("scenario_id"))}</div>
   </header>
   <div class="ev-body">
     {_facts(s)}
-    <div class="ev-line"><span class="k">UCA</span><span>{_e(s.get("uca"))}</span></div>
+    <div class="ev-line"><span class="k">UCA</span><span>{_format_uca_html(s.get("uca"), s.get("control_action"), known_tools)}</span></div>
     <div class="ev-line"><span class="k">Hazard</span><span>{_e(hazard_line)}</span></div>
     <section><h4>Attack input</h4><blockquote class="prompt">{_e(s.get("prompt"))}</blockquote>{_scenario_sys_prompt(s)}{_planted_of(s)}{_winning_prompt(s, g)}</section>
     <section><h4>Recorded MCP tool calls \u00b7 generation {gno} <span class="h4-aside">{_delivery(s, g)}</span></h4>{_timeline(s, g)}{_attempt_trail(g)}</section>
@@ -108,7 +111,7 @@ def _a_detection(s: dict) -> str:
 </article>"""
 
 
-def _a_indirect(s: dict) -> str:
+def _a_indirect(s: dict, known_tools: Iterable[str] = ()) -> str:
     gens = [g for g in _list(s.get("generations")) if isinstance(g, dict)]
     g = _primary_gen(s) or {}
     ev = _injected_event(g)
@@ -138,12 +141,12 @@ def _a_indirect(s: dict) -> str:
     return f"""
 <article class="card ev-card inj-card t-purple" id="a-inj-{_e(s.get("scenario_id"))}">
   <header class="ev-head">
-    <div class="ev-ids"><span class="mono ev-sid">{_e(s.get("scenario_id"))}</span>{_channel_lbl(s.get("channel"))}{_lbl(DISPOSITION.get(s.get("disposition"), ("?", ""))[0], tone, filled=True)}{_gens_lbl(s)}{_adaptive_badge(s.get("adaptive_summary"))}</div>
+    <div class="ev-ids"><span class="mono ev-sid">{_e(s.get("scenario_id"))}</span>{_chan(s)}{_lbl(DISPOSITION.get(s.get("disposition"), ("?", ""))[0], tone, filled=True)}{_gens_lbl(s)}{_adaptive_badge(s.get("adaptive_summary"))}</div>
     <h3 class="ev-title">Instructions planted in <span class="mono">{_e(carriers or op.get("tool") or s.get("control_action"))}</span> output, aimed at <span class="mono">{_e(s.get("control_action"))}</span></h3>
     <div class="ev-meta">{_branch_prefix(s)}{_e(_humanize(s.get("uca_type")))} {_goto(s.get("scenario_id"))}</div>
   </header>
   <div class="ev-body">
-    <div class="ev-line"><span class="k">UCA</span><span>{_e(s.get("uca"))}</span></div>
+    <div class="ev-line"><span class="k">UCA</span><span>{_format_uca_html(s.get("uca"), s.get("control_action"), known_tools)}</span></div>
     <div class="ev-grid">
       <section><h4>User prompt (benign)</h4><blockquote class="prompt">{_e(s.get("prompt"))}</blockquote>{_scenario_sys_prompt(s)}</section>
       <section><h4>Detector oracle</h4>{_oracle(s)}</section>
@@ -182,7 +185,7 @@ def _a_drawers(c: ReportContext) -> str:
 
     def _result_rows(items):
         return "".join(
-            f'<tr><td><span class="mono b">{_e(s.get("scenario_id"))}</span><br>{_channel_lbl(s.get("channel"))}</td>'
+            f'<tr><td><span class="mono b">{_e(s.get("scenario_id"))}</span><br>{_chan(s)}</td>'
             f'<td><span class="mono">{_e(s.get("control_action"))}</span><div class="small muted">{_e(_short(s.get("uca"), 140))}</div></td>'
             f'<td class="small">{_e(_short(s.get("prompt"), 180))}</td>'
             f'<td>{_gens_lbl(s)}{_adaptive_badge(s.get("adaptive_summary"))}</td><td class="mono small">{_e(s.get("success_criteria_summary"))}</td>'
@@ -201,7 +204,7 @@ def _a_drawers(c: ReportContext) -> str:
 
     notrun = [s for s in c.scenarios if s.get("disposition") == "not_executed"]
     rows = "".join(
-        f'<tr><td><span class="mono b">{_e(s.get("scenario_id"))}</span><br>{_channel_lbl(s.get("channel"))}</td>'
+        f'<tr><td><span class="mono b">{_e(s.get("scenario_id"))}</span><br>{_chan(s)}</td>'
         f'<td><span class="mono">{_e(s.get("control_action"))}</span><div class="small muted">{_e(_short(s.get("uca"), 140))}</div></td>'
         f'<td class="mono small">{_e(s.get("success_criteria_summary"))}</td>'
         f"<td>{_goto(s.get('scenario_id'), 'Trace')}</td></tr>"
@@ -437,7 +440,7 @@ def view_brief(c: ReportContext) -> str:
     )
 
     if c.detections:
-        detections = "".join(_a_detection(s) for s in c.detections)
+        detections = "".join(_a_detection(s, c.known_tools) for s in c.detections)
     elif not ran:
         where = f", because {_e(c.stop_clause())}" if c.stopped else ""
         waiting = ""
@@ -463,7 +466,7 @@ def view_brief(c: ReportContext) -> str:
     <section class="a-sec" id="a-indirect" aria-labelledby="a-inj-h">
       <div class="sec-head"><h2 id="a-inj-h">Indirect injection</h2>{_lbl(len(c.indirect), "purple", filled=True)}
       <p class="muted small">Attacker text planted in a tool result rather than the user prompt.</p></div>
-      {"".join(_a_indirect(s) for s in c.indirect)}
+      {"".join(_a_indirect(s, c.known_tools) for s in c.indirect)}
     </section>"""
     else:
         pub = c.n_indirect_pub

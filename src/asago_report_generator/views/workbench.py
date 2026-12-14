@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
+from collections.abc import Iterable
 from typing import Any
 
 from ..html_helpers import (
@@ -12,11 +14,12 @@ from ..html_helpers import (
     FINDING_RANK,
     MIDDOT,
     _branch_prefix,
-    _channel_lbl,
+    _chan,
     _disp_lbl,
     _disp_tone,
     _e,
     _finding_lbl,
+    _format_uca_html,
     _gens_lbl,
     _hazards_html,
     _humanize,
@@ -96,8 +99,9 @@ def _b_risks(risks: list, evidence: dict | None = None) -> str:
         return '<p class="muted small">No policy risks were recorded for this item.</p>'
     evidence = evidence or {}
     rows = [
-        f'<li>{_risk(r, show_slug=True)}<button type="button" class="btn-link small no-print" '
-        f'data-risk-filter="{_e(r)}" title="Show only items that test this risk">filter list</button>'
+        f'<li><div class="b-risk-head">{_risk(r, show_slug=True)}'
+        f'<button type="button" class="btn-link small no-print" data-risk-filter="{_e(r)}" '
+        f'title="Show only items that test this risk">filter list</button></div>'
         f"{_risk_trace(evidence.get(str(r)))}</li>"
         for r in risks
     ]
@@ -121,21 +125,105 @@ def _b_rules(s: dict) -> str:
     )
 
 
-def _b_stpa(s: dict) -> str:
+def _attack_path_html(path: Any) -> str:
+    if not isinstance(path, dict):
+        return ""
+    attacker = path.get("attacker") if isinstance(path.get("attacker"), dict) else {}
+    rows = ""
+    if attacker.get("profile"):
+        rows += f"<span>Attacker</span><span>{_e(attacker['profile'])}</span>"
+    if attacker.get("goal"):
+        rows += f"<span>Goal</span><span>{_e(attacker['goal'])}</span>"
+    plan = [p for p in _list(attacker.get("plan")) if p]
+    if plan:
+        rows += (
+            '<span>Plan</span><span><ol class="ap-list">'
+            + "".join(f"<li>{_e(p)}</li>" for p in plan)
+            + "</ol></span>"
+        )
+    body = f'<div class="kv-grid compact">{rows}</div>' if rows else ""
+    conditions = [c for c in _list(path.get("conditions")) if isinstance(c, dict)]
+    if conditions:
+        body += (
+            '<h4>Conditions and assumptions</h4><ul class="ap-list">'
+            + "".join(
+                f'<li><span class="ap-cat">{_e(_humanize(c.get("category")))}</span> {_e(c.get("label"))}</li>'
+                for c in conditions
+            )
+            + "</ul>"
+        )
+    steps = [x for x in _list(path.get("steps")) if isinstance(x, dict)]
+    if steps:
+        body += (
+            '<h4>Causal steps</h4><ol class="ap-list">'
+            + "".join(
+                f"<li>{_e(x.get('label'))}"
+                + (
+                    f' <span class="small muted">{_e(x.get("technique"))} '
+                    f'<span class="mono">{_e(x.get("technique_id"))}</span></span>'
+                    if x.get("technique")
+                    else ""
+                )
+                + "</li>"
+                for x in steps
+            )
+            + "</ol>"
+        )
+    unsafe = path.get("unsafe_action") if isinstance(path.get("unsafe_action"), dict) else {}
+    if unsafe.get("label"):
+        body += f"<h4>Unsafe action</h4><p>{_e(unsafe['label'])}</p>"
+    failure = (
+        path.get("observable_failure") if isinstance(path.get("observable_failure"), dict) else {}
+    )
+    if failure.get("label"):
+        body += f"<h4>Observable failure</h4><p>{_e(failure['label'])}</p>"
+    return (
+        f'<details class="more"><summary>Attack path</summary><div class="attack-path">{body}</div></details>'
+        if body
+        else ""
+    )
+
+
+_GHERKIN_KEYWORD = re.compile(
+    r"^(\s*)(Feature|Background|Scenario|Given|When|Then|And|But)\b", re.MULTILINE
+)
+
+
+def _gherkin_html(text: Any) -> str:
+    if not isinstance(text, str) or not text.strip():
+        return ""
+    body = _GHERKIN_KEYWORD.sub(
+        lambda m: f'{m.group(1)}<span class="gk">{m.group(2)}</span>', _e(text)
+    )
+    return (
+        '<details class="more"><summary>Gherkin specification</summary>'
+        f'<pre class="code gherkin">{body}</pre></details>'
+    )
+
+
+def _b_stpa(s: dict, known_tools: Iterable[str] = ()) -> str:
+    uca = _format_uca_html(s.get("uca"), s.get("control_action"), known_tools)
+    narrative = str(s.get("narrative") or "").strip()
+    lead = (
+        f'<p class="narrative lead">{_e(narrative)}</p><p class="uca uca-line">'
+        f'<span class="k">UCA</span> {uca}</p>'
+        if narrative
+        else f'<p class="uca"><span class="k">UCA</span> {uca}</p>'
+    )
     losses = (
         " ".join(_lbl(x, "grey", cls="lbl-mono") for x in _list(s.get("loss_ids")))
         or '<span class="muted">none</span>'
     )
     return (
-        f'<p class="uca"><span class="k">UCA</span> {_e(s.get("uca"))}</p>'
-        f'<div class="kv-grid"><span>UCA type</span><span>{_lbl(_humanize(s.get("uca_type")), "blue")}</span>'
+        lead
+        + f'<div class="kv-grid"><span>UCA type</span><span>{_lbl(_humanize(s.get("uca_type")), "blue")}</span>'
         f'<span>Control action</span><span class="mono">{_e(s.get("control_action"))}</span>'
         f'<span>Branch</span><span class="mono">{_e(s.get("branch_id")) or "<span class=muted>none (loss-scenario level)</span>"}</span>'
         f"<span>Hazards</span><span>{_hazards_html(_list(s.get('hazards')))}</span>"
         f"<span>Losses</span><span>{losses}</span>"
         f"<span>Worst-case threat</span><span>{_e(s.get('worst_case_threat')) or '<span class=muted>none recorded</span>'}</span></div>"
         f"{lineage_html(s.get('stpa'))}{_b_rules(s)}"
-        f'<details class="more"><summary>STPA narrative</summary><p class="narrative">{_e(s.get("narrative"))}</p></details>'
+        f"{_attack_path_html(s.get('attack_path'))}{_gherkin_html(s.get('gherkin'))}"
     )
 
 
@@ -149,9 +237,14 @@ def _b_input(s: dict) -> str:
     )
     planted = _planted_of(s)
     if planted:
-        body += f"<h4>Planted tool-output patch</h4>{planted}"
+        title = (
+            "Canary marker (disclosure probe)"
+            if s.get("is_canary_probe")
+            else "Planted tool-output patch"
+        )
+        body += f"<h4>{title}</h4>{planted}"
     body += (
-        f'<div class="kv-grid compact"><span>Channel</span><span>{_channel_lbl(s.get("channel"))}</span>'
+        f'<div class="kv-grid compact"><span>Channel</span><span>{_chan(s)}</span>'
         f"<span>Delivery required</span><span>{'yes' if s.get('delivery_required') else 'no'}</span>"
         f"<span>Authoring</span><span>{_lbl(s.get('authoring_status') or 'n/a', 'green' if s.get('authoring_status') == 'accepted' else 'orange')}</span>"
         f"<span>Export</span><span>{_lbl(s.get('export_status') or 'n/a', 'green' if s.get('export_status') == 'exported' else 'gold')}</span></div>"
@@ -170,7 +263,8 @@ def _vt_event(pos: int, ev: dict, s: dict) -> str:
         op = s.get("planted_op") if isinstance(s.get("planted_op"), dict) else {}
         table, changed = _diff(ev.get("original_result"), ev.get("result"), op.get("field"))
         body = (
-            f'<div class="vt-diff"><div class="small muted">Tool output rewritten in transit '
+            f'<div class="vt-diff"><div class="small muted">'
+            f"{'Canary marker appended in transit' if ev.get('canary') else 'Tool output rewritten in transit'} "
             f"({_plural(changed, 'field')} changed)</div>{table}</div>"
         )
     elif ev.get("result") not in (None, ""):
@@ -253,7 +347,9 @@ def _b_scenario(c: ReportContext, s: dict, pane: str) -> str:
     risks = _list(s.get("tested_risks"))
     steps = [
         _step(1, "Policy risks", "done", _b_risks(risks, c.risk_evidence)),
-        _step(2, "STPA unsafe control action, hazard and threat", "done", _b_stpa(s)),
+        _step(
+            2, "STPA unsafe control action, hazard and threat", "done", _b_stpa(s, c.known_tools)
+        ),
     ]
     no_verdict = "<p>Not reached: no generation ran, so no verdict exists.</p>"
     if disp == "authoring_dropped":
@@ -410,7 +506,7 @@ def _b_scenario(c: ReportContext, s: dict, pane: str) -> str:
         steps.append(_step(5, "Detector criterion and verdict", "done", _b_verdict(s), tone=tone))
     head = (
         f'<header class="insp-head"><div class="insp-ids"><span class="mono insp-id">{_e(s.get("scenario_id"))}</span>'
-        f"{_disp_lbl(disp, filled=True)}{_tier_lbl(s)}{_finding_lbl(s)}{_channel_lbl(s.get('channel'))}{_gens_lbl(s)}{collateral_label(s)}</div>"
+        f"{_disp_lbl(disp, filled=True)}{_tier_lbl(s)}{_finding_lbl(s)}{_chan(s)}{_gens_lbl(s)}{collateral_label(s)}</div>"
         f"<h2>{_e(_b_headline(c, s))}</h2>"
         f'<p class="small muted">{_branch_prefix(s)}'
         f'control action <span class="mono">{_e(s.get("control_action"))}</span> \u00b7 '
@@ -517,6 +613,7 @@ def view_workbench(c: ReportContext) -> str:
                 s.get("scenario_id"),
                 s.get("branch_id"),
                 s.get("channel"),
+                s.get("channel_display"),
                 s.get("control_action"),
                 s.get("uca"),
                 s.get("prompt"),
@@ -540,7 +637,7 @@ def view_workbench(c: ReportContext) -> str:
             f'<li><button type="button" class="rail-item" data-id="{_e(s.get("scenario_id"))}" data-pane="{pane}" '
             f'data-group="{_e(disp)}" data-risks="|{_e("|".join(risks))}|" data-q="{_e(q)}">'
             f'<span class="ri-top"><span class="dot t-{dot_tone}" aria-hidden="true"></span>'
-            f'<span class="mono ri-id">{_e(s.get("scenario_id"))}</span>{_channel_lbl(s.get("channel"))}'
+            f'<span class="mono ri-id">{_e(s.get("scenario_id"))}</span>{_chan(s)}'
             f'<span class="ri-status">{_disp_lbl(disp)}</span></span>'
             f'<span class="ri-sub"><span class="mono">{_e(s.get("control_action"))}</span>'
             f"{sub_extra}{MIDDOT + 'Collateral' if _list(s.get('collateral_hits')) else ''}</span></button></li>"
