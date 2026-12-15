@@ -17,6 +17,7 @@ from .analysis_model import (
     scenario_lineage,
     scenario_policy_trace,
 )
+from .compact import compact_model
 from .loader import display_name
 from .tiers import REPLY_FINDING_LABEL, REPLY_FINDING_TITLE, TIER_LABEL, count_tiers, tier_rank
 
@@ -1113,4 +1114,4 @@ def interpret_envelopes(bundle, target_name=None):
         model["policy_sections"] = sections
         model["operational_rules"] = rules
         model["risk_evidence_by_id"] = evidence_by_id
-    return model
+    return compact_model(model)

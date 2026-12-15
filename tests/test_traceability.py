@@ -3,6 +3,7 @@ import re
 
 from asago_report_generator import html_renderer, interpret_envelopes, load_run_dir, render_markdown
 from asago_report_generator.analysis_model import _dedup_clauses
+from asago_report_generator.compact import expand_model
 
 from .analysis_fixture import LEAK_MARKERS, add_analysis
 from .helpers import make_run
@@ -128,7 +129,7 @@ def test_responsibility_without_traces_governs_every_issued_uca(tmp_path):
 
 
 def test_scenarios_carry_clauses_evidence_and_rules(tmp_path):
-    m = build(tmp_path)
+    m = expand_model(build(tmp_path))
     s = next(x for x in m["scenarios"] if x["tested_risks"] and x["stpa"])
     assert s["policy_clauses"] == [
         {"doc": "desk-policy.md", "section": "2. Credits", "text": QUOTE}

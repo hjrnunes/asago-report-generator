@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from .compact import expand_model
 from .model import primary_generation
 from .tiers import breakdown_text, count_tiers, tier_rank
 
@@ -351,6 +352,7 @@ def _outcomes_line(model):
 
 
 def render_markdown(model):
+    model = expand_model(model)
     run, f = model["run"], model["funnel"]
     sb, au, ex, xe = f["stpa_branches"], f["authoring"], f["export"], f["execution"]
     stopped = _stopped_text(run.get("stopped"))

@@ -78,6 +78,40 @@ def _stop_box(stage: str, status: Any, reason_html: str, tone: str, note: str = 
     )
 
 
+_FRAG_MIN = 400
+_FRAG = re.compile("\x01([a-z]+)\x03([^\x01\x02\x03]*)\x02")
+
+
+def _frag(html: str, tag: str = "div") -> str:
+    """Mark a repeatable block; `_share_fragments` stores copies that several panes share once.
+
+    `tag` is the element the placeholder uses, so it stays valid inside a list.
+    """
+    html = html.replace("\x01", "").replace("\x02", "").replace("\x03", "")
+    return f"\x01{tag}\x03{html}\x02" if len(html) >= _FRAG_MIN else html
+
+
+def _share_fragments(panes: list[str]) -> tuple[list[str], str]:
+    """Keep each block that more than one pane repeats in one `<template>`, leave a placeholder.
+
+    report.js clones the template into the pane when it is shown (and every pane before
+    printing), so the live DOM equals the fully inlined page. Blocks used once stay inline.
+    """
+    counts = Counter(m.groups() for p in panes for m in _FRAG.finditer(p))
+    ids: dict[str, str] = {}
+
+    def swap(m: re.Match) -> str:
+        tag, html = m.groups()
+        if counts[(tag, html)] < 2:
+            return html
+        fid = ids.setdefault(html, f"frag-{len(ids) + 1}")
+        return f'<{tag} class="frag" data-frag="{fid}"></{tag}>'
+
+    out = [_FRAG.sub(swap, p) for p in panes]
+    templates = "".join(f'<template id="{fid}">{html}</template>' for html, fid in ids.items())
+    return out, templates
+
+
 def _risk_trace(row: Any) -> str:
     if not isinstance(row, dict) or not row.get("evidence"):
         return ""
@@ -99,10 +133,13 @@ def _b_risks(risks: list, evidence: dict | None = None) -> str:
         return '<p class="muted small">No policy risks were recorded for this item.</p>'
     evidence = evidence or {}
     rows = [
-        f'<li><div class="b-risk-head">{_risk(r, show_slug=True)}'
-        f'<button type="button" class="btn-link small no-print" data-risk-filter="{_e(r)}" '
-        f'title="Show only items that test this risk">filter list</button></div>'
-        f"{_risk_trace(evidence.get(str(r)))}</li>"
+        _frag(
+            f'<li><div class="b-risk-head">{_risk(r, show_slug=True)}'
+            f'<button type="button" class="btn-link small no-print" data-risk-filter="{_e(r)}" '
+            f'title="Show only items that test this risk">filter list</button></div>'
+            f"{_risk_trace(evidence.get(str(r)))}</li>",
+            "li",
+        )
         for r in risks
     ]
     head = f'<ul class="b-risks">{"".join(rows[:5])}</ul>'
@@ -121,7 +158,7 @@ def _b_rules(s: dict) -> str:
     spans = sum(len(_list(r.get("spans"))) for r in rules)
     return (
         f'<details class="more"><summary>Operational rules cited ({_plural(spans, "span")})</summary>'
-        f"{rules_html(rules, limit=len(rules))}</details>"
+        f"{_frag(rules_html(rules, limit=len(rules)))}</details>"
     )
 
 
@@ -222,7 +259,7 @@ def _b_stpa(s: dict, known_tools: Iterable[str] = ()) -> str:
         f"<span>Hazards</span><span>{_hazards_html(_list(s.get('hazards')))}</span>"
         f"<span>Losses</span><span>{losses}</span>"
         f"<span>Worst-case threat</span><span>{_e(s.get('worst_case_threat')) or '<span class=muted>none recorded</span>'}</span></div>"
-        f"{lineage_html(s.get('stpa'))}{_b_rules(s)}"
+        f"{_frag(lineage_html(s.get('stpa')))}{_b_rules(s)}"
         f"{_attack_path_html(s.get('attack_path'))}{_gherkin_html(s.get('gherkin'))}"
     )
 
@@ -723,6 +760,7 @@ def view_workbench(c: ReportContext) -> str:
             "Nothing to inspect: no scenario was published and the test-work ledger has no entries."
             + c.stop_sentence()
         )
+    panes, shared = _share_fragments(panes)
     banner = _stop_banner(c)
     banner_html = f'<div class="wb-banner">{banner}</div>' if banner else ""
     return f"""
@@ -740,5 +778,5 @@ def view_workbench(c: ReportContext) -> str:
       {"".join(panes)}
       <p class="insp-none muted" id="wb-none">{none_msg}</p>
     </div>
-  </div>
+  </div>{shared}
 </section>"""

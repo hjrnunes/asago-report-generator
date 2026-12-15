@@ -8,6 +8,7 @@ from asago_report_generator import (
     load_run_dir,
     render_markdown,
 )
+from asago_report_generator.compact import expand_model
 from asago_report_generator.loader import _resolve_system_prompt
 
 from .helpers import _attempt, _event, _scenario
@@ -40,7 +41,7 @@ def _model(run):
 
 
 def _scn(model, sid="SCN-001"):
-    return next(s for s in model["scenarios"] if s["scenario_id"] == sid)
+    return next(s for s in expand_model(model)["scenarios"] if s["scenario_id"] == sid)
 
 
 def _write(path, text):
@@ -171,7 +172,7 @@ def test_varying_generations(tmp_path):
     m = _model(run)
     s = _scn(m)
     assert m["run"]["system_prompt"] is None
-    assert s["system_prompt"] is None and s["system_prompt_varies"] is True
+    assert s.get("system_prompt") is None and s["system_prompt_varies"] is True
     html = html_renderer.render_html(m)
     assert "System prompt (generation 1)" in html and "System prompt (generation 2)" in html
     md = render_markdown(m)

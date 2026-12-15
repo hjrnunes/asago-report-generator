@@ -34,6 +34,7 @@ import sys
 from importlib import resources
 from pathlib import Path
 
+from .compact import expand_model
 from .html_helpers import VIEWS, _e
 from .views import ReportContext, view_analysis, view_audit, view_brief, view_workbench
 
@@ -140,7 +141,7 @@ def _embed_json(model: dict) -> str:
 def render_html(model: dict, template_dir: str | Path | None = None) -> str:
     """Render ``model`` into one offline HTML document using the bundled or overridden templates."""
     t = load_templates(template_dir)
-    c = ReportContext(model)
+    c = ReportContext(expand_model(model))
     js = t["report.js"]
     script_hash = base64.b64encode(hashlib.sha256(js.encode("utf-8")).digest()).decode("ascii")
     csp = (

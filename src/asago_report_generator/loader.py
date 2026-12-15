@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import glob
+import hashlib
 import json
 import os
 import re
@@ -249,6 +250,30 @@ def _feature_text(run_dir, sid, handoff):
     )
 
 
+# Authoring-call transcripts: large, never read by the model or any renderer. The bundle keeps
+# their size and hash so the evidence stays identifiable, not the text itself.
+_TRANSCRIPT_FIELDS = ("prompt", "raw_response", "response_capture", "decoded_output", "review")
+
+
+def _slim_failure_evidence(data):
+    if not isinstance(data, dict) or not isinstance(data.get("attempts"), list):
+        return data
+    attempts = []
+    for attempt in data["attempts"]:
+        if isinstance(attempt, dict):
+            attempt = dict(attempt)
+            for key in _TRANSCRIPT_FIELDS:
+                if attempt.get(key) not in (None, "", [], {}):
+                    blob = json.dumps(attempt[key], sort_keys=True, ensure_ascii=False)
+                    attempt[key] = {
+                        "omitted": True,
+                        "bytes": len(blob.encode("utf-8")),
+                        "sha256": hashlib.sha256(blob.encode("utf-8")).hexdigest(),
+                    }
+        attempts.append(attempt)
+    return {**data, "attempts": attempts}
+
+
 def _load_scenario(run_dir, sid):
     pkgs = os.path.join(run_dir, "04-packages")
     pkg = os.path.join(pkgs, sid)
@@ -259,7 +284,9 @@ def _load_scenario(run_dir, sid):
         "authoring": {
             "result": _json(os.path.join(pkgs, sid + ".result.json")),
             "blocked": _json(os.path.join(pkgs, sid + ".blocked.json")),
-            "failure_evidence": _json(os.path.join(pkgs, sid + ".failure-evidence.json")),
+            "failure_evidence": _slim_failure_evidence(
+                _json(os.path.join(pkgs, sid + ".failure-evidence.json"))
+            ),
             "accepted": os.path.isfile(os.path.join(pkg, "manifest.json")),
             "stimulus": _json(os.path.join(pkg, "stimulus.json")),
             "seed": _json(os.path.join(pkg, "seed.json")),
