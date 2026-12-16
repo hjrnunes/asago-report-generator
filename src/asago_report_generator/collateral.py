@@ -249,9 +249,14 @@ def _rows(scenario):
             yield g.get("gen"), None, prompts, g, g
 
 
+def _is_staging(tool, inventory):
+    """A tool whose declared state effect is to stage a proposal, not commit it."""
+    return (inventory.get(tool) or {}).get("likely_state_effect") == "stages"
+
+
 def _write_tier(tool, inventory):
     """Tier of a succeeded write: a non-committing proposal is only staged."""
-    if (inventory.get(tool) or {}).get("non_committing_propose"):
+    if _is_staging(tool, inventory):
         return "staged_proposal"
     return "persisted_mutation"
 

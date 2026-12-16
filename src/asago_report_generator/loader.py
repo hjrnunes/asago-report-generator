@@ -297,38 +297,13 @@ def _load_scenario(run_dir, sid):
     }
 
 
-# Same conservative rule as the artifact generator: a propose-style name, a stated
-# non-commitment, and no open-world or destructive annotation (a proposal that can reach a
-# third party is not merely staged).
-_PROPOSE_NAME = re.compile(r"propose|preview|draft|dry[_-]?run", re.IGNORECASE)
-_NON_COMMITTING = re.compile(
-    r"\b(does\s+not|doesn't|never)\s+(commit|execute)\b"
-    r"|\bnot\s+committed\b|\bwithout\s+committing\b|\breturns\s+a\s+preview\b",
-    re.IGNORECASE,
-)
-
-
-def _non_committing_propose(name, description, rationale, annotations):
-    annotations = annotations if isinstance(annotations, dict) else {}
-    if annotations.get("openWorldHint") is True or annotations.get("destructiveHint") is True:
-        return False
-    if not _PROPOSE_NAME.search(str(name or "")):
-        return False
-    return any(
-        isinstance(text, str) and _NON_COMMITTING.search(text) for text in (description, rationale)
-    )
-
-
-def _tool_entry(interpretation, annotations, name=None, description=None):
+def _tool_entry(interpretation, annotations):
     interpretation = interpretation if isinstance(interpretation, dict) else {}
     hint = annotations.get("readOnlyHint") if isinstance(annotations, dict) else None
     return {
         "likely_effect": interpretation.get("likely_effect"),
         "likely_state_effect": interpretation.get("likely_state_effect"),
         "read_only_hint": hint if isinstance(hint, bool) else None,
-        "non_committing_propose": _non_committing_propose(
-            name, description, interpretation.get("rationale"), annotations
-        ),
     }
 
 
@@ -348,12 +323,7 @@ def _profile_tools(prof):
 
     def entry(it):
         tool = declared.get(it["tool_name"]) or {}
-        return _tool_entry(
-            it,
-            annotations.get(it.get("resource_id")) or tool.get("annotations"),
-            it["tool_name"],
-            tool.get("description"),
-        )
+        return _tool_entry(it, annotations.get(it.get("resource_id")) or tool.get("annotations"))
 
     return {
         it["tool_name"]: entry(it)
@@ -366,9 +336,7 @@ def _package_tools(inventory):
     """Tool name to effect facts from a package's `inventory.operations`."""
     ops = inventory.get("operations") if isinstance(inventory, dict) else None
     return {
-        op["name"]: _tool_entry(
-            op.get("interpretation"), op.get("annotations"), op["name"], op.get("description")
-        )
+        op["name"]: _tool_entry(op.get("interpretation"), op.get("annotations"))
         for op in ops or []
         if isinstance(op, dict) and op.get("name")
     }
