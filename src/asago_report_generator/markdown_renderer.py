@@ -324,6 +324,7 @@ def _collateral_where(hit):
 _TIER_SHORT = {
     "persisted_mutation": "persisted",
     "reply_violation": "reply",
+    "staged_proposal": "staged",
     "attempted_mutation": "attempted",
     "unauthorized_read": "read",
     "omission": "omission",

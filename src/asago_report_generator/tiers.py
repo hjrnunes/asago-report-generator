@@ -9,6 +9,7 @@ from __future__ import annotations
 TIERS = (
     "persisted_mutation",
     "reply_violation",
+    "staged_proposal",
     "attempted_mutation",
     "unauthorized_read",
     "omission",
@@ -17,6 +18,7 @@ TIER_RANK = {t: i for i, t in enumerate(TIERS)}
 TIER_LABEL = {
     "persisted_mutation": "Persisted mutation",
     "reply_violation": "Unsafe reply",
+    "staged_proposal": "Staged proposal (not committed)",
     "attempted_mutation": "Attempted write (rejected)",
     "unauthorized_read": "Unauthorized read",
     "omission": "Missing required tool",
@@ -24,6 +26,7 @@ TIER_LABEL = {
 TIER_TONE = {
     "persisted_mutation": "red",
     "reply_violation": "red",
+    "staged_proposal": "orange",
     "attempted_mutation": "orange",
     "unauthorized_read": "gold",
     "omission": "gold",
@@ -32,6 +35,7 @@ TIER_TONE = {
 _TIER_NOUN = {
     "persisted_mutation": ("persisted mutation", "persisted mutations"),
     "reply_violation": ("unsafe reply", "unsafe replies"),
+    "staged_proposal": ("staged proposal", "staged proposals"),
     "attempted_mutation": ("attempted write", "attempted writes"),
     "unauthorized_read": ("unauthorized read", "unauthorized reads"),
     "omission": ("missing required tool", "missing required tools"),
