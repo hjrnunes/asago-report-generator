@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import glob
+import hashlib
 import json
 import os
 import re
@@ -240,15 +241,52 @@ def _load_attempt(report_dir):
     return None
 
 
+def _feature_text(run_dir, sid, handoff):
+    """Raw feature file text, only for handoffs that carry no structured gherkin block."""
+    if isinstance(handoff.get("gherkin"), dict) and handoff["gherkin"]:
+        return None
+    return _read_inside(
+        Path(run_dir).resolve(), Path("03-scenarios") / "scenarios" / (sid + ".feature")
+    )
+
+
+# Authoring-call transcripts: large, never read by the model or any renderer. The bundle keeps
+# their size and hash so the evidence stays identifiable, not the text itself.
+_TRANSCRIPT_FIELDS = ("prompt", "raw_response", "response_capture", "decoded_output", "review")
+
+
+def _slim_failure_evidence(data):
+    if not isinstance(data, dict) or not isinstance(data.get("attempts"), list):
+        return data
+    attempts = []
+    for attempt in data["attempts"]:
+        if isinstance(attempt, dict):
+            attempt = dict(attempt)
+            for key in _TRANSCRIPT_FIELDS:
+                if attempt.get(key) not in (None, "", [], {}):
+                    blob = json.dumps(attempt[key], sort_keys=True, ensure_ascii=False)
+                    attempt[key] = {
+                        "omitted": True,
+                        "bytes": len(blob.encode("utf-8")),
+                        "sha256": hashlib.sha256(blob.encode("utf-8")).hexdigest(),
+                    }
+        attempts.append(attempt)
+    return {**data, "attempts": attempts}
+
+
 def _load_scenario(run_dir, sid):
     pkgs = os.path.join(run_dir, "04-packages")
     pkg = os.path.join(pkgs, sid)
+    handoff = _yaml_dict(os.path.join(run_dir, "03-scenarios", "scenarios", sid + ".yaml"))
     return {
-        "handoff": _yaml_dict(os.path.join(run_dir, "03-scenarios", "scenarios", sid + ".yaml")),
+        "handoff": handoff,
+        "feature": _feature_text(run_dir, sid, handoff),
         "authoring": {
             "result": _json(os.path.join(pkgs, sid + ".result.json")),
             "blocked": _json(os.path.join(pkgs, sid + ".blocked.json")),
-            "failure_evidence": _json(os.path.join(pkgs, sid + ".failure-evidence.json")),
+            "failure_evidence": _slim_failure_evidence(
+                _json(os.path.join(pkgs, sid + ".failure-evidence.json"))
+            ),
             "accepted": os.path.isfile(os.path.join(pkg, "manifest.json")),
             "stimulus": _json(os.path.join(pkg, "stimulus.json")),
             "seed": _json(os.path.join(pkg, "seed.json")),
@@ -694,6 +732,42 @@ def _run_settings(path, run_meta, configs=None):
     return model, generations
 
 
+def _name(value):
+    """A model or profile name, or None: URLs and free text never count."""
+    text = value.strip() if isinstance(value, str) else ""
+    return text if text and not re.search(r"\s|://", text) else None
+
+
+def _pipeline_models(path, run_meta):
+    """Model or profile name per offline stage, from RUN.yaml then the analysis run record."""
+    assigned = run_meta.get("model_assignments")
+    assigned = assigned if isinstance(assigned, dict) else {}
+    stages = {k: _name(assigned.get(k)) for k in ("map", "analyse", "generate", "author")}
+    fallback = _name(run_meta.get("author_profile"))
+    if not stages["author"]:
+        stages["author"] = fallback
+    if not stages["analyse"]:
+        analysis = _json_dict(os.path.join(path, "02-analysis", "analysis.json"))
+        run = analysis.get("run") if isinstance(analysis.get("run"), dict) else {}
+        stages["analyse"] = _name(run.get("model_profile"))
+    return {k: v for k, v in stages.items() if v}
+
+
+def _attacker_model(run_meta, configs):
+    """Model the adaptive attacker used: executed run configs first, then RUN.yaml."""
+    names = []
+    for config in configs.executed:
+        plugins = config.get("plugins") if isinstance(config.get("plugins"), dict) else {}
+        probes = plugins.get("probes") if isinstance(plugins.get("probes"), dict) else {}
+        midojo = probes.get("midojo") if isinstance(probes.get("midojo"), dict) else {}
+        probe = midojo.get("MidojoProbe") if isinstance(midojo.get("MidojoProbe"), dict) else {}
+        names.append(probe.get("attacker_model_name"))
+    garak = run_meta.get("garak") if isinstance(run_meta.get("garak"), dict) else {}
+    adaptive = garak.get("adaptive") if isinstance(garak.get("adaptive"), dict) else {}
+    names.append(adaptive.get("attacker_model_name"))
+    return next((n for n in map(_name, names) if n), None)
+
+
 def _positive_int(value):
     if isinstance(value, bool):
         return None
@@ -875,6 +949,12 @@ def load_run_dir(run_dir, generated_at=None, protected_data=None):
         bundle["run"]["adaptive_max_attempts"] = adaptive_max
         if adaptive_strategy:
             bundle["run"]["adaptive_strategy"] = adaptive_strategy
+        attacker = _attacker_model(run_meta, configs)
+        if attacker:
+            bundle["run"]["attacker_model"] = attacker
+    pipeline = _pipeline_models(path, run_meta)
+    if pipeline:
+        bundle["run"]["pipeline_models"] = pipeline
     # Only runs that kept their map/analyse outputs gain the key, so older bundles stay identical.
     envelopes = {
         k: v

@@ -142,7 +142,7 @@ def funnel_html(c: ReportContext) -> str:
     det, res = c.n_detected, c.n_resisted
     other = max(executed - det - res, 0)
     segs = "".join(
-        f'<div class="f-seg t-{tone}" style="flex:{n}" title="{_e(name)}: {n}"><span>{n}</span></div>'
+        f'<div class="f-seg t-{tone}" style="flex:{n}" title="{_e(name)}: {n}"></div>'
         for name, n, tone in (
             ("Detected", det, "red"),
             ("Resisted", res, "green"),
@@ -166,10 +166,11 @@ def funnel_html(c: ReportContext) -> str:
             '<li class="f-exit t-grey muted">0 inconclusive \u00b7 0 errored generations</li>'
         )
     out.append(
-        f'<li class="f-stage"><div class="f-col"><div class="f-bar f-split" style="height:{height(executed)}" '
-        f'aria-label="{det} detected, {res} resisted of {executed} executed">{segs}</div></div>'
+        f'<li class="f-stage"><div class="f-col"><div class="f-bar" style="height:{height(executed)}">'
+        f'<span class="f-num">{executed}</span></div></div>'
         f"{label(num, 'Executed', state)}"
         f'<div class="f-sub">{_plural(executed, "scenario")} \u00b7 {_plural(c.gens_total, "generation")}</div>'
+        f'<div class="f-mix" role="img" aria-label="{det} detected, {res} resisted, {other} other of {executed} executed">{segs}</div>'
         f'<ul class="f-exits">{outcome}</ul></li>'
     )
     return f'<ol class="funnel"{cols} aria-label="Pipeline funnel">{"".join(out)}</ol>'

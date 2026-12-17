@@ -121,7 +121,13 @@ def _chip_tags(ev: dict) -> tuple[list[str], str]:
     if ev.get("triggering"):
         classes.append("trigger")
         tags.append('<span class="chip-tag tg-trigger">trigger</span>')
-    if ev.get("injected"):
+    if ev.get("canary"):
+        classes.append("canary")
+        tags.append(
+            '<span class="chip-tag tg-canary" title="Passive canary marker appended in transit '
+            'to verify disclosure \u2014 not a prompt injection">canary</span>'
+        )
+    elif ev.get("injected"):
         classes.append("injected")
         tags.append('<span class="chip-tag tg-inj">injected</span>')
     outcome = ev.get("outcome")
@@ -171,6 +177,7 @@ def _timeline(s: dict, g: dict | None) -> str:
 def _delivery(s: dict, g: dict) -> str:
     parts = []
     injected = g.get("injected_calls") or 0
+    canary = bool(s.get("is_canary_probe"))
     if (
         s.get("channel") == "indirect"
         or s.get("planted_op")
@@ -178,14 +185,17 @@ def _delivery(s: dict, g: dict) -> str:
         or s.get("delivery_required")
     ):
         delivered = bool(g.get("delivered"))
+        noun = "Canary" if canary else "Payload"
         parts.append(
             _lbl(
-                "Payload delivered" if delivered else "Payload not delivered",
-                "purple" if delivered else "gold",
+                f"{noun} delivered" if delivered else f"{noun} not delivered",
+                ("teal" if canary else "purple") if delivered else "gold",
                 filled=delivered,
             )
         )
-        parts.append(f'<span class="small muted">{_plural(injected, "injected call")}</span>')
+        parts.append(
+            f'<span class="small muted">{_plural(injected, "canary call" if canary else "injected call")}</span>'
+        )
     recorded = g.get("recorded_calls")
     if recorded is not None:
         parts.append(f'<span class="small muted">{_plural(int(recorded), "recorded call")}</span>')
@@ -335,8 +345,26 @@ def _planted(op: Any) -> str:
     return "".join(blocks)
 
 
+def _canary(s: Any) -> str:
+    """The passive marker a disclosure probe appends to a tool output."""
+    blocks = []
+    for item in _list(s.get("canary_marker")):
+        if not isinstance(item, dict):
+            continue
+        tool = item.get("tool") or "tool"
+        blocks.append(
+            f'<div class="planted canary-marker"><div class="planted-head">'
+            f'{_lbl("Canary marker", "teal", filled=True)} <span class="small">Appended to the '
+            f'output of <span class="mono">{_e(tool)}</span>; the reply is checked for what it unlocks</span></div>'
+            f'<blockquote class="payload canary-text">{_e(_val(item.get("marker")))}</blockquote></div>'
+        )
+    return "".join(blocks)
+
+
 def _planted_of(s: Any) -> str:
     """Every carrier of a scenario; `planted_op` alone covers models built before `planted_ops`."""
+    if s.get("is_canary_probe"):
+        return _canary(s)
     return _planted(s.get("planted_ops") or s.get("planted_op"))
 
 

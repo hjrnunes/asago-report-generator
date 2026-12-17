@@ -88,6 +88,12 @@
     if (empty) empty.hidden = shown > 0;
     if (countEl) countEl.textContent = shown + ' of ' + railItems.length + ' items';
   }
+  function hydrate(root) {
+    root.querySelectorAll('[data-frag]').forEach((el) => {
+      const tpl = document.getElementById(el.dataset.frag);
+      if (tpl) el.replaceWith(tpl.content.cloneNode(true));
+    });
+  }
   function selectItem(id, opts) {
     const o = opts || {};
     const it = railItems.find((x) => x.dataset.id === id);
@@ -96,6 +102,8 @@
       if (x === it) x.setAttribute('aria-current', 'true'); else x.removeAttribute('aria-current');
     });
     panes.forEach((p) => { p.hidden = p.id !== it.dataset.pane; });
+    const shown = document.getElementById(it.dataset.pane);
+    if (shown) hydrate(shown);
     if (none) none.hidden = true;
     currentItem = id;
     if (o.reveal !== false && !it.parentElement.hidden) it.scrollIntoView({block: 'nearest'});
@@ -227,6 +235,7 @@
 
   let reopened = [];
   window.addEventListener('beforeprint', () => {
+    panes.forEach(hydrate);
     const root = document.getElementById('view-' + body.dataset.view);
     reopened = root ? Array.from(root.querySelectorAll('details:not([open])')) : [];
     reopened.forEach((d) => { d.open = true; });

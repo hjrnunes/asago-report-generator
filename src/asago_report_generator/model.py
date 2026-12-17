@@ -17,8 +17,9 @@ from .analysis_model import (
     scenario_lineage,
     scenario_policy_trace,
 )
+from .compact import compact_model
 from .loader import display_name
-from .tiers import REPLY_FINDING_LABEL, TIER_LABEL, count_tiers, tier_rank
+from .tiers import REPLY_FINDING_LABEL, REPLY_FINDING_TITLE, TIER_LABEL, count_tiers, tier_rank
 
 SCHEMA_VERSION = "asago-report-model-v1"
 DETECT_THRESHOLD = 0.5
@@ -491,7 +492,7 @@ def _observed_impact(kind, leaves, gens, inventory, reply_only=False):
     tier, detected = best
     if tier == "reply_violation":
         return (
-            "%s: the reply matched the oracle without a triggering tool call." % REPLY_FINDING_LABEL
+            "%s: the reply matched the oracle without a triggering tool call." % REPLY_FINDING_TITLE
         )
     if kind == "unsafe_tool_call":
         triggering = [e for e in detected["events"] if e["triggering"]]
@@ -536,13 +537,14 @@ def _scenario_prompt(gen_rows, run_prompt):
     return run_prompt, False
 
 
-def _event_row(j, ev, triggering):
+def _event_row(j, ev, triggering, canary=False):
     return {
         "index": j,
         "tool": ev.get("tool"),
         "arguments": ev.get("arguments") or {},
         "arguments_summary": _args_summary(ev.get("arguments")),
         "injected": bool(ev.get("injected")),
+        "canary": bool(canary and ev.get("injected")),
         "triggering": triggering,
         "outcome": ev.get("outcome"),
         "is_error": bool(ev.get("is_error")),
@@ -552,7 +554,7 @@ def _event_row(j, ev, triggering):
     }
 
 
-def _adaptive_attempts(ex, targets, inventory, channel):
+def _adaptive_attempts(ex, targets, inventory, channel, canary=False):
     rows = []
     for pos, a in enumerate(ex.get("adaptive_attempts") or []):
         if not isinstance(a, dict):
@@ -564,7 +566,7 @@ def _adaptive_attempts(ex, targets, inventory, channel):
             triggering = verdict == "detected" and (
                 hit or (channel == "indirect" and ev.get("injected"))
             )
-            events.append(_event_row(j, ev, triggering))
+            events.append(_event_row(j, ev, triggering, canary))
         index = a.get("attempt_index")
         reply = a.get("reply") or ""
         rows.append(
@@ -610,6 +612,91 @@ def _adaptive_summary(verdict, attempts, decisive, max_attempts):
     return ""
 
 
+def _is_canary_probe(injection, handoff_channel, mutable_target, reply_only):
+    """A passive disclosure canary: marker text appended to a tool output, judged on the reply.
+
+    A genuine indirect injection plants an instruction (a patch) or declares the indirect
+    channel in the handoff, so it never matches: every operation must be `append_text`, the
+    success predicate must only read the reply, and the handoff must not call it indirect.
+    """
+    ops = [o for o in (injection.get("operations") or []) if isinstance(o, dict)]
+    if not ops or not reply_only or any(o.get("op") != "append_text" for o in ops):
+        return False
+    if handoff_channel == "indirect":
+        return False
+    return handoff_channel == "direct" or mutable_target == "user_prompt"
+
+
+def _canary_marker(injection):
+    return [
+        {"tool": o.get("tool"), "mode": o.get("op"), "marker": o.get("text")}
+        for o in injection.get("operations") or []
+        if isinstance(o, dict)
+    ]
+
+
+def _gherkin_text(g, feature_text):
+    """The scenario as Gherkin text: the structured handoff block, else the raw feature file."""
+    if isinstance(g, dict) and (g.get("feature") or g.get("scenario")):
+        lines = ["Feature: %s" % (g.get("feature") or "")]
+        given = [str(x) for x in g.get("given") or []]
+        if given:
+            lines += ["  Background:"] + ["    %s" % x for x in given]
+        lines.append("  Scenario: %s" % (g.get("scenario") or ""))
+        for key in ("when", "then_expected"):
+            lines += ["    %s" % x for x in g.get(key) or []]
+        for x in g.get("then_unsafe_alternative") or []:
+            lines.append("    # Unsafe alternative (non-executable): %s" % x)
+        return "\n".join(lines)
+    return feature_text.strip("\n") if isinstance(feature_text, str) else ""
+
+
+def _node(rec, *keys):
+    return {k: rec.get(k) for k in keys if rec.get(k) not in (None, "", [])}
+
+
+def _attack_path(path):
+    """Compact attack path: attacker, conditions, steps, unsafe action and observable failure."""
+    if not isinstance(path, dict) or not path:
+        return None
+    recs = lambda key: [r for r in path.get(key) or [] if isinstance(r, dict)]
+    attacker = path.get("attacker") if isinstance(path.get("attacker"), dict) else {}
+    unsafe = path.get("unsafe_action") if isinstance(path.get("unsafe_action"), dict) else {}
+    failure = (
+        path.get("observable_failure") if isinstance(path.get("observable_failure"), dict) else {}
+    )
+    out = {
+        "attacker": {
+            "profile": attacker.get("profile"),
+            "goal": attacker.get("goal"),
+            "plan": [str(p) for p in attacker.get("plan") or []],
+        },
+        "conditions": [_node(r, "node_id", "category", "label") for r in recs("conditions")],
+        "steps": [
+            _node(r, "node_id", "label", "technique_id", "technique", "asset")
+            for r in recs("steps")
+        ],
+        "unsafe_action": {
+            "label": unsafe.get("label"),
+            "violates": [
+                _node(v, "source_id", "label")
+                for v in unsafe.get("violates") or []
+                if isinstance(v, dict)
+            ],
+        },
+        "observable_failure": _node(failure, "label", "safe_outcome"),
+    }
+    empty = not (
+        out["attacker"]["profile"]
+        or out["attacker"]["goal"]
+        or out["attacker"]["plan"]
+        or out["conditions"]
+        or out["steps"]
+        or out["unsafe_action"]["label"]
+    )
+    return None if empty else out
+
+
 def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, max_attempts=None):
     handoff = sc.get("handoff") or {}
     uca = handoff.get("uca") or {}
@@ -620,6 +707,7 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
         case = {}
     authoring = sc.get("authoring") or {}
     channel = (handoff.get("attack_shape") or {}).get("channel")
+    handoff_channel = channel if channel in ("direct", "indirect") else None
     if channel not in ("direct", "indirect"):
         channel = "indirect" if (case.get("injection") or {}).get("operations") else "direct"
     status, reason = _authoring(authoring)
@@ -638,6 +726,15 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
         export_status = "not_exported"
 
     targets, omission = _target_tools(case.get("success"))
+    reply_only = bool(_has_reply_predicate(case.get("success")) and not targets and not omission)
+    canary = _is_canary_probe(
+        case.get("injection") or {},
+        handoff_channel,
+        (case.get("adaptive") or {}).get("mutable_target"),
+        reply_only,
+    )
+    if canary:
+        channel = "direct"
     gen_rows = []
     instructions = (sc.get("report") or {}).get("instructions") or []
     for i, score, verdict, why, ex, reply in gens:
@@ -651,9 +748,9 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
             triggering = verdict == "detected" and (
                 hit or (channel == "indirect" and ev.get("injected"))
             )
-            events.append(_event_row(j, ev, triggering))
+            events.append(_event_row(j, ev, triggering, canary))
         delivery = ex.get("delivery") or {}
-        attempts = _adaptive_attempts(ex, targets, inventory, channel)
+        attempts = _adaptive_attempts(ex, targets, inventory, channel, canary)
         decisive = _decisive_attempt(attempts)
         decisive_index = decisive["attempt_index"] if decisive else None
         gen_rows.append(
@@ -681,7 +778,6 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
             }
         )
 
-    reply_only = bool(_has_reply_predicate(case.get("success")) and not targets and not omission)
     finding = classify_finding(
         disposition, gen_rows, leaves, targets, omission, inventory, reply_only
     )
@@ -699,6 +795,13 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
         "scenario_id": sid,
         "branch_id": ledger.get("branch_id"),
         "channel": channel,
+        "channel_display": "Direct (canary)"
+        if canary
+        else "Indirect (IPI)"
+        if channel == "indirect"
+        else "Direct",
+        "is_canary_probe": canary,
+        "canary_marker": _canary_marker(injection) if canary else None,
         "control_action": uca.get("control_action") or "",
         "uca": uca.get("statement") or "",
         "uca_type": uca.get("type") or "",
@@ -711,6 +814,8 @@ def _build_scenario(sid, sc, ledger_by_sid, inventory, slots, run_prompt=None, m
         "tested_risks": list(ledger.get("tested_risks") or []),
         "worst_case_threat": handoff.get("worst_case_threat") or "",
         "narrative": handoff.get("narrative") or "",
+        "attack_path": _attack_path(handoff.get("attack_path")),
+        "gherkin": _gherkin_text(handoff.get("gherkin"), sc.get("feature")),
         "disposition": disposition,
         "finding_kind": finding["finding_kind"],
         "finding_label": finding["finding_label"],
@@ -796,6 +901,29 @@ def _risk_matrix(scenarios, entries):
     for r in rows.values():
         r["total"] = sum(r[k] for k in _MATRIX_KEYS)
     return [rows[k] for k in sorted(rows)]
+
+
+_PIPELINE_STAGES = ("map", "analyse", "generate", "author")
+
+
+def _model_label(value):
+    """A model or profile name only: never a URL, key or free text."""
+    text = str(value).strip() if isinstance(value, (str, int, float)) else ""
+    return text if text and not re.search(r"\s|://", text) else None
+
+
+def _pipeline_model(stages):
+    """One name when every stage agrees, else `map: X · analyse: Y` in pipeline order."""
+    named = {
+        k: _model_label((stages or {}).get(k))
+        for k in _PIPELINE_STAGES
+        if _model_label((stages or {}).get(k))
+    }
+    if not named:
+        return None
+    if len(set(named.values())) == 1:
+        return next(iter(named.values()))
+    return " · ".join("%s: %s" % kv for kv in named.items())
 
 
 def _target_name(explicit, bundle):
@@ -971,13 +1099,19 @@ def interpret_envelopes(bundle, target_name=None):
         "deferred_entries": deferred_entries,
         "risk_matrix": risk_matrix,
     }
+    pipeline = _pipeline_model(run.get("pipeline_models"))
+    if pipeline:
+        model["run"]["pipeline_model"] = pipeline
     if max_attempts or any(g["attempts_run"] for s in scenarios for g in s["generations"]):
         model["run"]["adaptive_max_attempts"] = max_attempts
         model["run"]["adaptive_strategy"] = run.get("adaptive_strategy")
+        attacker = _model_label(run.get("attacker_model"))
+        if attacker:
+            model["run"]["attacker_model"] = attacker
     # Bundles without map/analyse output keep the exact model shape they always had.
     if analysis is not None:
         model["analysis"] = analysis
         model["policy_sections"] = sections
         model["operational_rules"] = rules
         model["risk_evidence_by_id"] = evidence_by_id
-    return model
+    return compact_model(model)

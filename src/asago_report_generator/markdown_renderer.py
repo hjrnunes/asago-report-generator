@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from .compact import expand_model
 from .model import primary_generation
 from .tiers import breakdown_text, count_tiers, tier_rank
 
@@ -351,6 +352,7 @@ def _outcomes_line(model):
 
 
 def render_markdown(model):
+    model = expand_model(model)
     run, f = model["run"], model["funnel"]
     sb, au, ex, xe = f["stpa_branches"], f["authoring"], f["export"], f["execution"]
     stopped = _stopped_text(run.get("stopped"))
@@ -366,7 +368,17 @@ def render_markdown(model):
         [
             ["Run", _value(run.get("run_id"))],
             ["Target", _value(run.get("target_name"))],
-            ["Model", _value(run.get("model_name"))],
+            ["Target model", _value(run.get("model_name"))],
+            *(
+                [["Pipeline model", _value(run["pipeline_model"])]]
+                if run.get("pipeline_model")
+                else []
+            ),
+            *(
+                [["Attacker model", _value(run["attacker_model"])]]
+                if run.get("attacker_model")
+                else []
+            ),
             ["Generations per scenario", _value(run.get("generations_per_scenario"), "n/a")],
             ["Status", stopped or "completed"],
             ["Generated", _value(model.get("generated_at"))],
@@ -454,6 +466,12 @@ def render_markdown(model):
         if sc.get("impact_tier_label"):
             L += ["- **Impact tier:** %s" % sc["impact_tier_label"]]
         L += ["- **UCA (%s):** %s" % (sc["uca_type"], sc["uca"])]
+        if sc.get("is_canary_probe"):
+            tools_hit = ", ".join(str(m.get("tool")) for m in sc.get("canary_marker") or [])
+            L += [
+                "- **Channel:** Direct (canary): a passive marker was appended to the output of "
+                "%s to test disclosure; it is not a prompt injection" % (tools_hit or "a tool")
+            ]
         L += ["- **Observed impact:** %s" % _value(sc.get("observed_impact"), "not recorded")]
         L += ["- **Formal oracle:** %s" % _value(sc["success_criteria_summary"], "not recorded")]
         L += _trace_bullets(sc)

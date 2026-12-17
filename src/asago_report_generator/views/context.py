@@ -105,6 +105,17 @@ class ReportContext:
             for s in self.detections
         )
         self.by_id = {s.get("scenario_id"): s for s in self.scenarios}
+        tools = {str(s.get("control_action")) for s in self.scenarios if s.get("control_action")}
+        for s in self.scenarios:
+            tools.update(str(t) for t in _list(s.get("criteria_tools")) if t)
+            for g in _list(s.get("generations")):
+                for ev in _list(g.get("events")) if isinstance(g, dict) else []:
+                    if isinstance(ev, dict) and ev.get("tool"):
+                        tools.add(str(ev["tool"]))
+        for a in _list((self.analysis or {}).get("control_actions")):
+            if isinstance(a, dict) and a.get("label"):
+                tools.add(str(a["label"]))
+        self.known_tools = sorted(tools)
 
         risks: list[str] = [str(r.get("risk")) for r in self.risk_matrix if r.get("risk")]
         for item in self.scenarios + self.ledger:
@@ -259,6 +270,8 @@ def _meta_dl(c: ReportContext, generated: Any) -> str:
     rows = [
         ("Run", c.run_id),
         ("Target model", c.run.get("model_name")),
+        ("Pipeline model", c.run.get("pipeline_model")),
+        ("Attacker model", c.run.get("attacker_model")),
         ("Generations / scenario", c.run.get("generations_per_scenario")),
         ("Adaptive", c.adaptive_text),
         ("Run status", c.status_text),
@@ -267,7 +280,7 @@ def _meta_dl(c: ReportContext, generated: Any) -> str:
     return (
         '<dl class="meta">'
         + "".join(
-            f'<div><dt>{_e(k)}</dt><dd class="{"mono" if k in ("Run", "Target model") else ""}">{_e(v)}</dd></div>'
+            f'<div><dt>{_e(k)}</dt><dd class="{"mono" if k in ("Run", "Target model", "Pipeline model", "Attacker model") else ""}">{_e(v)}</dd></div>'
             for k, v in rows
             if v not in (None, "")
         )
