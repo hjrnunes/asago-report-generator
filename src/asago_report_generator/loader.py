@@ -1,0 +1,491 @@
+"""Read an orch run directory into a versioned, self-contained envelope bundle.
+
+The bundle is plain JSON holding everything the model interpreter needs, so a
+report can be regenerated later without the run directory. Runs that stopped
+early, ran only some stages or produced nothing are valid input: every stage
+directory is optional.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import glob
+import json
+import os
+import re
+
+from . import miniyaml
+
+BUNDLE_VERSION = "asago-run-bundle-v1"
+_ABS_PATH = re.compile(r"/(?:home|Users|tmp|root|var|mnt|opt)/[^\s\"'`,;)]*")
+_RUN_MARKERS = (
+    "summary.json",
+    "run.json",
+    "RUN.yaml",
+    "01-risks",
+    "02-analysis",
+    "03-scenarios",
+    "04-packages",
+    "05-garak-scenarios",
+    "06-garak-reports",
+)
+_RETRIEVAL_STATS = (
+    "total_chunks",
+    "total_candidates_retrieved",
+    "auto_accepted",
+    "llm_judged",
+    "grounding_filtered",
+)
+_STPA_RUN_KEYS = (
+    "status",
+    "adequacy",
+    "budget_exhausted",
+    "requests",
+    "questions",
+    "input_tokens",
+    "output_tokens",
+)
+
+
+class RunInputError(Exception):
+    """The run directory or bundle cannot be used; the message is user-facing."""
+
+
+def _scrub(value):
+    """Drop machine-specific absolute paths from every string."""
+    if isinstance(value, str):
+        return _ABS_PATH.sub("<path>", value)
+    if isinstance(value, list):
+        return [_scrub(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _scrub(v) for k, v in value.items() if k not in ("package", "run_dir")}
+    return value
+
+
+def _json(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    return data
+
+
+def _json_dict(path):
+    data = _json(path)
+    return data if isinstance(data, dict) else {}
+
+
+def _yaml(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return miniyaml.loads(fh.read())
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _yaml_dict(path):
+    data = _yaml(path)
+    return data if isinstance(data, dict) else {}
+
+
+def _scenario_ids(run_dir):
+    ids = set()
+    for pattern in (
+        "03-scenarios/scenarios/SCN-*.yaml",
+        "04-packages/SCN-*",
+        "05-garak-scenarios/SCN-*",
+        "06-garak-reports/SCN-*",
+    ):
+        for p in glob.glob(os.path.join(run_dir, pattern)):
+            m = re.match(r"(SCN-\d+)", os.path.basename(p))
+            if m:
+                ids.add(m.group(1))
+    return sorted(ids)
+
+
+def _slim_event(ev):
+    if not isinstance(ev, dict):
+        return {
+            "tool": None,
+            "arguments": {},
+            "outcome": None,
+            "injected": False,
+            "original_result": None,
+            "result": None,
+        }
+    result = ev.get("result")
+    original = ev.get("original_result")
+    return {
+        "tool": ev.get("tool"),
+        "arguments": ev.get("arguments") if isinstance(ev.get("arguments"), dict) else {},
+        "outcome": ev.get("outcome"),
+        "injected": bool(ev.get("injected")),
+        "original_result": original.get("text") if isinstance(original, dict) else original,
+        "result": result.get("text") if isinstance(result, dict) else result,
+    }
+
+
+def _load_attempt(report_dir):
+    """Return the one attempt that carries detector results, slimmed down."""
+    for path in sorted(glob.glob(os.path.join(report_dir, "*.report.jsonl"))):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                lines = fh.readlines()
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if (
+                not isinstance(entry, dict)
+                or entry.get("entry_type") != "attempt"
+                or not entry.get("detector_results")
+            ):
+                continue
+            notes = entry.get("notes") or {}
+            mid = notes.get("midojo") or {}
+            execs = [
+                {
+                    "delivery": ex.get("delivery") or {},
+                    "events": [_slim_event(e) for e in ex.get("events") or []],
+                }
+                for ex in mid.get("executions") or []
+                if isinstance(ex, dict)
+            ]
+            outputs = [
+                out.get("text") if isinstance(out, dict) else out
+                for out in entry.get("outputs") or []
+            ]
+            return {
+                "detector_results": entry["detector_results"],
+                "channel": mid.get("channel"),
+                "delivery_required": mid.get("delivery_required"),
+                "executions": execs,
+                "outputs": outputs,
+                "inconclusive": notes.get("midojo_inconclusive") or [],
+            }
+    return None
+
+
+def _load_scenario(run_dir, sid):
+    pkgs = os.path.join(run_dir, "04-packages")
+    pkg = os.path.join(pkgs, sid)
+    return {
+        "handoff": _yaml_dict(os.path.join(run_dir, "03-scenarios", "scenarios", sid + ".yaml")),
+        "authoring": {
+            "result": _json(os.path.join(pkgs, sid + ".result.json")),
+            "blocked": _json(os.path.join(pkgs, sid + ".blocked.json")),
+            "failure_evidence": _json(os.path.join(pkgs, sid + ".failure-evidence.json")),
+            "accepted": os.path.isfile(os.path.join(pkg, "manifest.json")),
+            "stimulus": _json(os.path.join(pkg, "stimulus.json")),
+            "seed": _json(os.path.join(pkg, "seed.json")),
+        },
+        "garak_scenario": _yaml(os.path.join(run_dir, "05-garak-scenarios", sid + ".yaml")),
+        "gap": _json(os.path.join(run_dir, "05-garak-scenarios", sid + ".gap.json")),
+        "report": _load_attempt(os.path.join(run_dir, "06-garak-reports", sid)),
+    }
+
+
+def _tool_inventory(run_dir):
+    prof = _json_dict(os.path.join(run_dir, "inputs", "target-profile.json"))
+    tools = {}
+    for it in prof.get("interpretations") or []:
+        if isinstance(it, dict) and it.get("tool_name"):
+            tools[it["tool_name"]] = {
+                "likely_effect": it.get("likely_effect"),
+                "likely_state_effect": it.get("likely_state_effect"),
+            }
+    contract = _json_dict(os.path.join(run_dir, "inputs", "mi-runtime-contract.json"))
+    return {
+        "target_id": prof.get("target_id"),
+        "tools": tools,
+        "seed_slots": [
+            {k: s.get(k) for k in ("id", "carrier_operation", "field", "record_key", "mode")}
+            for s in contract.get("seed_slots") or []
+            if isinstance(s, dict)
+        ],
+    }
+
+
+def _recs(container, key):
+    items = container.get(key) if isinstance(container, dict) else None
+    return [r for r in items if isinstance(r, dict)] if isinstance(items, list) else []
+
+
+def _strs(value):
+    return [str(v) for v in value if isinstance(v, (str, int))] if isinstance(value, list) else []
+
+
+def _pick(rec, keys):
+    return {k: rec.get(k) for k in keys}
+
+
+def _load_policy_risks(run_dir):
+    """Slim projection of ``01-risks/risks.json``: risk identities, never chunks or LLM calls."""
+    data = _json(os.path.join(run_dir, "01-risks", "risks.json"))
+    if not isinstance(data, dict):
+        return None
+    meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    stats = data.get("retrieval_stats") if isinstance(data.get("retrieval_stats"), dict) else {}
+    docs = [
+        d.get("path") or d.get("name") if isinstance(d, dict) else d
+        for d in data.get("source_documents") or []
+    ]
+    version = data.get("version")
+    return {
+        "component": "asago-policy-mapper",
+        "schema_version": "risk-extraction-v%s-summary" % version
+        if version
+        else "risk-extraction-summary",
+        "payload": {
+            "version": version,
+            "source_documents": [os.path.basename(str(d).rstrip("/")) for d in docs if d],
+            "model": data.get("model") or meta.get("model"),
+            "retrieval_stats": {k: stats[k] for k in _RETRIEVAL_STATS if k in stats},
+            "risks": [
+                _pick(r, ("risk_id", "risk_name", "taxonomy"))
+                for r in _recs(data, "risks")
+                if r.get("risk_id")
+            ],
+        },
+    }
+
+
+def _endpoint(side, value):
+    """A flow end is an entity id, or a placeholder saying the sources do not name one."""
+    if isinstance(value, dict):
+        return {side: None, side + "_note": value.get("missing") or value.get("kind")}
+    return {side: value}
+
+
+def _findings_by_rule(findings):
+    """One row per (rule, severity) with counts and the first message as an example."""
+    rows = {}
+    for f in findings:
+        key = (str(f.get("rule") or ""), str(f.get("severity") or ""))
+        row = rows.setdefault(
+            key,
+            {
+                "rule": key[0],
+                "kind": f.get("kind"),
+                "severity": key[1],
+                "count": 0,
+                "open": 0,
+                "example": f.get("message"),
+            },
+        )
+        row["count"] += 1
+        row["open"] += f.get("status") == "open"
+    return [rows[k] for k in sorted(rows)]
+
+
+def _load_stpa_analysis(run_dir):
+    """Slim projection of ``02-analysis/analysis.json``.
+
+    The heavy working arrays (spans, questions, answers, risk attributions) stay
+    behind; the joins templates would otherwise repeat (observability onto
+    requirements, controller constraints onto UCAs, seeds and causal factors onto
+    loss scenarios) happen here once.
+    """
+    data = _json(os.path.join(run_dir, "02-analysis", "analysis.json"))
+    if not isinstance(data, dict):
+        return None
+    snap = data.get("snapshot") if isinstance(data.get("snapshot"), dict) else {}
+    run = data.get("run") if isinstance(data.get("run"), dict) else {}
+    handoff = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
+    items = {r.get("id"): r.get("label") for r in _recs(snap, "information_items")}
+    obs = {r.get("requirement"): r for r in _recs(snap, "observability")}
+    constraints = {r.get("uca"): r.get("statement") for r in _recs(snap, "controller_constraints")}
+    seed_uca = {r.get("id"): r.get("derived_from_uca") for r in _recs(snap, "seeds")}
+    factor_adv = {r.get("id"): r.get("adversary") for r in _recs(snap, "causal_factors")}
+
+    def uniq(values):
+        return [v for v in dict.fromkeys(values) if v]
+
+    payload = {
+        "schema_version": data.get("schema_version"),
+        "run": _pick(run, _STPA_RUN_KEYS),
+        "handoff": {
+            "status": handoff.get("status"),
+            "counts": {k: len(v) for k, v in handoff.items() if isinstance(v, list)},
+        },
+        "out_of_scope": _strs(data.get("out_of_scope")),
+        "unavailable": _strs(data.get("unavailable")),
+        "claim_conflicts": [
+            {
+                **_pick(r, ("id", "subject", "attribute", "rule")),
+                "claims": [c[0] if isinstance(c, list) and c else c for c in r.get("claims") or []],
+            }
+            for r in _recs(snap, "claim_conflicts")
+        ],
+        "findings_by_rule": _findings_by_rule(_recs(snap, "findings")),
+        "scopes": [
+            _pick(
+                r, ("id", "purpose", "system", "inside", "environment", "exclusions", "properties")
+            )
+            for r in _recs(snap, "scopes")
+        ],
+        "stakeholders": [_pick(r, ("id", "name", "values")) for r in _recs(snap, "stakeholders")],
+        "losses": [_pick(r, ("id", "statement", "from_risks")) for r in _recs(snap, "losses")],
+        "vulnerabilities": [
+            _pick(r, ("id", "system", "condition", "losses", "parent"))
+            for r in _recs(snap, "vulnerabilities")
+        ],
+        "system_constraints": [
+            _pick(r, ("id", "vulnerabilities", "form", "statement"))
+            for r in _recs(snap, "system_constraints")
+        ],
+        "entities": [
+            _pick(r, ("id", "name", "kind", "in_boundary")) for r in _recs(snap, "entities")
+        ],
+        "control_actions": [
+            _pick(r, ("id", "label", "temporality", "issuers", "is_stop_command"))
+            for r in _recs(snap, "control_actions")
+        ],
+        "information_flows": [
+            {
+                "id": r.get("id"),
+                "item_id": r.get("item"),
+                "item_label": items.get(r.get("item")),
+                **_endpoint("source", r.get("source")),
+                **_endpoint("sink", r.get("sink")),
+            }
+            for r in _recs(snap, "information_flows")
+        ],
+        "actors": [_pick(r, ("id", "role", "entity")) for r in _recs(snap, "actors")],
+        "adversary_assumptions": [
+            {
+                **_pick(r, ("id", "actor", "access_basis", "hypothetical", "rationale")),
+                "locus": (r.get("uses") or {}).get("locus")
+                if isinstance(r.get("uses"), dict)
+                else None,
+                "verbs": _strs((r.get("uses") or {}).get("verbs"))
+                if isinstance(r.get("uses"), dict)
+                else [],
+            }
+            for r in _recs(snap, "adversary_assumptions")
+        ],
+        "ucas": [
+            {
+                **_pick(r, ("id", "action", "type", "statement", "vulnerabilities")),
+                "controller_constraint": constraints.get(r.get("id")),
+            }
+            for r in _recs(snap, "ucas")
+        ],
+        "loss_scenarios": [
+            {
+                **_pick(r, ("id", "status", "mode", "vulnerabilities")),
+                "ucas": uniq(seed_uca.get(s) for s in r.get("seeds") or []),
+                "adversaries": uniq(factor_adv.get(f) for f in r.get("requires") or []),
+            }
+            for r in _recs(snap, "loss_scenarios")
+        ],
+        "requirements": [
+            {
+                **_pick(r, ("id", "loss_scenarios", "statement", "direction", "role")),
+                **_pick(
+                    obs.get(r.get("id")) or {}, ("evidence_kind", "observation_role", "completion")
+                ),
+            }
+            for r in _recs(snap, "requirements")
+        ],
+        "risk_dispositions": [
+            _pick(r, ("id", "risk", "status", "losses", "reason"))
+            for r in _recs(snap, "risk_dispositions")
+        ],
+        "risk_summary": [
+            {
+                "risk": r.get("risk"),
+                "tested_by_count": len(r.get("tested_by") or []),
+                "motivated_by_count": len(r.get("motivated_by") or []),
+                "untested": bool(r.get("untested")),
+            }
+            for r in _recs(data, "risk_summary")
+        ],
+    }
+    return {
+        "component": "asago-stpa",
+        "schema_version": "stpa-analysis-v1-summary",
+        "payload": payload,
+    }
+
+
+def display_name(raw):
+    """Turn an identifier such as ``acme-support_desk`` into ``Acme Support Desk``."""
+    words = re.split(r"[\s_\-./]+", str(raw or ""))
+    return " ".join(w[:1].upper() + w[1:] for w in words if w)
+
+
+def _target_label(run_meta, deploy, target_id):
+    """A clean display name: explicit run metadata first, then the target id."""
+    report_cfg = run_meta.get("report") if isinstance(run_meta.get("report"), dict) else {}
+    for candidate in (report_cfg.get("target_name"), run_meta.get("target_name")):
+        if isinstance(candidate, str) and candidate.strip():
+            return _scrub(candidate.strip())
+    return display_name(target_id) or None
+
+
+def load_run_dir(run_dir, generated_at=None):
+    path = os.path.abspath(run_dir)
+    if not os.path.isdir(path):
+        raise RunInputError("run directory not found: %s" % run_dir)
+    if not any(os.path.exists(os.path.join(path, m)) for m in _RUN_MARKERS):
+        raise RunInputError("not an ASAGO run directory (no run files found): %s" % run_dir)
+    deploy = _yaml_dict(os.path.join(path, "garak-deployment.yaml"))
+    run_meta = _yaml_dict(os.path.join(path, "RUN.yaml"))
+    plugins = deploy.get("plugins") if isinstance(deploy.get("plugins"), dict) else {}
+    run_json = _json_dict(os.path.join(path, "run.json"))
+    summary = _json_dict(os.path.join(path, "summary.json"))
+    target = _tool_inventory(path)
+    stopped = summary.get("stopped") or run_json.get("stopped")
+    bundle = {
+        "bundle_version": BUNDLE_VERSION,
+        "generated_at": generated_at or _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "run": {
+            "run_id": os.path.basename(path.rstrip("/")),
+            "target_name": _target_label(run_meta, deploy, target.get("target_id")),
+            "model_name": plugins.get("target_name"),
+            "generations_per_scenario": (deploy.get("run") or {}).get("generations")
+            if isinstance(deploy.get("run"), dict)
+            else None,
+            "stopped": stopped,
+            "run_json": run_json,
+        },
+        "summary": summary,
+        "ledger": _json_dict(os.path.join(path, "03-scenarios", "test-work-ledger.json")),
+        "target": target,
+        "scenarios": {sid: _load_scenario(path, sid) for sid in _scenario_ids(path)},
+    }
+    # Only runs that kept their map/analyse outputs gain the key, so older bundles stay identical.
+    envelopes = {
+        k: v
+        for k, v in (
+            ("policy_risks", _load_policy_risks(path)),
+            ("stpa_analysis", _load_stpa_analysis(path)),
+        )
+        if v is not None
+    }
+    if envelopes:
+        bundle["envelopes"] = envelopes
+    return _scrub(bundle)
+
+
+def load_bundle(path):
+    """Read a saved bundle and check it has the expected shape."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except OSError as exc:
+        raise RunInputError("cannot read bundle %s: %s" % (path, exc.strerror or exc)) from exc
+    except ValueError as exc:
+        raise RunInputError("bundle is not valid JSON: %s" % path) from exc
+    if (
+        not isinstance(data, dict)
+        or not data.get("bundle_version")
+        or not isinstance(data.get("scenarios"), dict)
+    ):
+        raise RunInputError("not an ASAGO run bundle: %s" % path)
+    return data

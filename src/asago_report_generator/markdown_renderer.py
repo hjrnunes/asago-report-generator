@@ -1,0 +1,381 @@
+"""Render the ReportModel as Markdown."""
+
+from __future__ import annotations
+
+import re
+
+
+def _cell(text):
+    return re.sub(r"\s+", " ", str(text if text is not None else "")).replace("|", "\\|").strip()
+
+
+def _table(headers, rows):
+    out = ["| " + " | ".join(headers) + " |", "| " + " | ".join("---" for _ in headers) + " |"]
+    out += ["| " + " | ".join(_cell(c) for c in row) + " |" for row in rows]
+    return out
+
+
+def _quote(text):
+    lines = str(text or "").splitlines() or [""]
+    return ["> " + ln if ln else ">" for ln in lines]
+
+
+def _reasons(mapping):
+    return "; ".join("%s (%d)" % (k, v) for k, v in mapping.items()) or "none"
+
+
+def _stopped_text(stopped):
+    if not stopped:
+        return ""
+    if isinstance(stopped, dict):
+        stage, reason = stopped.get("stage"), stopped.get("reason")
+        head = "stopped at stage `%s`" % stage if stage else "stopped"
+        return "%s: %s" % (head, reason) if reason else head
+    return "stopped: %s" % stopped
+
+
+def _best_generation(sc):
+    for g in sc["generations"]:
+        if g["verdict"] == "detected":
+            return g
+    return sc["generations"][0] if sc["generations"] else None
+
+
+def _sequence(gen):
+    if not gen:
+        return "(no recorded calls)"
+    parts = []
+    for ev in gen["events"]:
+        text = "%s(%s)" % (ev["tool"], ev["arguments_summary"])
+        parts.append("**%s**" % text if ev["triggering"] else text)
+    return " \u2192 ".join(parts) or "(no tool calls)"
+
+
+def _value(v, empty="unknown"):
+    return empty if v in (None, "") else v
+
+
+def _analysis_funnel_rows(a):
+    if not a:
+        return []
+    f = a.get("funnel") or {}
+    pr, st = f.get("policy_risks"), f.get("stpa_analysis")
+    rows = []
+    if pr:
+        docs = ", ".join(pr.get("source_documents") or []) or "no source documents recorded"
+        rows.append(["Policy risks mapped", pr.get("mapped_risks", 0), "from " + docs])
+    if st:
+        by = st.get("risk_dispositions_by_status") or {}
+        rows.append(
+            [
+                "STPA analysis",
+                "%d expressed, %d outside boundary"
+                % (by.get("expressed", 0), by.get("outside_boundary", 0)),
+                "%d UCAs, %d loss scenarios, %d requirements; adequacy %s, handoff %s"
+                % (
+                    st.get("ucas", 0),
+                    st.get("loss_scenarios", 0),
+                    st.get("requirements", 0),
+                    _value(st.get("adequacy")),
+                    _value(st.get("handoff_status")),
+                ),
+            ]
+        )
+    return rows
+
+
+def _analysis_section(a):
+    """Concise scope and STPA summary; the full ledger and requirements stay in the HTML."""
+    if not a:
+        return []
+    L = ["", "## System scope and STPA analysis", ""]
+    scopes = a.get("scopes") or []
+    if scopes and scopes[0].get("purpose"):
+        L += [scopes[0]["purpose"], ""]
+    if a.get("out_of_scope"):
+        L += ["**Out of scope:**", ""] + ["- %s" % _cell(x) for x in a["out_of_scope"]] + [""]
+    st = (a.get("funnel") or {}).get("stpa_analysis") or {}
+    if st:
+        L += [
+            "**Status:** adequacy %s, handoff %s, analysis %s."
+            % (
+                _value(st.get("adequacy")),
+                _value(st.get("handoff_status")),
+                _value(st.get("run_status")),
+            ),
+            "",
+        ]
+    gate = a.get("gate") or {}
+    if gate.get("reasons"):
+        head = "refused this run" if gate.get("refused") else "closed with open issues"
+        L += ["> **The STPA analysis gate %s:** %s." % (head, "; ".join(gate["reasons"]))]
+        for c in gate.get("claim_conflicts") or []:
+            L += [
+                "> - Claim conflict `%s` on `%s` (%s): claims %s disagree."
+                % (
+                    c.get("id"),
+                    c.get("subject"),
+                    c.get("attribute"),
+                    ", ".join("`%s`" % x for x in c.get("claims") or []),
+                )
+            ]
+        if gate.get("unavailable"):
+            L += [
+                "> - Unavailable records: %s." % ", ".join("`%s`" % x for x in gate["unavailable"])
+            ]
+        for f in gate.get("error_findings") or []:
+            L += [
+                "> - %d `%s` error findings, for example: %s"
+                % (f.get("count", 0), f.get("rule"), _cell(f.get("example")))
+            ]
+        L += [""]
+    if a.get("losses"):
+        L += ["**Losses:**", ""]
+        L += ["- **%s:** %s" % (x.get("id"), _cell(x.get("statement"))) for x in a["losses"]] + [""]
+    mix = a.get("observability_mix") or {}
+    if mix.get("total"):
+        kinds = ", ".join("%d %s" % (k["count"], k["key"]) for k in mix.get("by_kind") or [])
+        roles = ", ".join("%d %s" % (k["count"], k["key"]) for k in mix.get("by_role") or [])
+        L += [
+            "**Observability mix** (%d requirements by evidence kind): %s. Observation role: %s."
+            % (mix["total"], kinds, roles),
+            "",
+        ]
+    counts = a.get("ledger_counts") or {}
+    if counts:
+        by = st.get("risk_dispositions_by_status") or {}
+        L += [
+            "**Risk disposition summary:** %d expressed, %d outside boundary, %d expressed but untested. "
+            "Final dispositions: %s."
+            % (
+                by.get("expressed", 0),
+                by.get("outside_boundary", 0),
+                st.get("untested_expressed_risks", 0),
+                ", ".join("%s %d" % (k.replace("_", " "), n) for k, n in counts.items()),
+            )
+        ]
+    while L and L[-1] == "":
+        L.pop()
+    return L
+
+
+def render_markdown(model):
+    run, f = model["run"], model["funnel"]
+    sb, au, ex, xe = f["stpa_branches"], f["authoring"], f["export"], f["execution"]
+    stopped = _stopped_text(run.get("stopped"))
+    L = ["# ASAGO run report: %s" % _value(run.get("run_id")), ""]
+    if stopped:
+        L += [
+            "> **This run %s.** Sections below cover only the stages that completed." % stopped,
+            "",
+        ]
+    L += ["## Run metadata", ""]
+    L += _table(
+        ["Field", "Value"],
+        [
+            ["Run", _value(run.get("run_id"))],
+            ["Target", _value(run.get("target_name"))],
+            ["Model", _value(run.get("model_name"))],
+            ["Generations per scenario", _value(run.get("generations_per_scenario"), "n/a")],
+            ["Status", stopped or "completed"],
+            ["Generated", _value(model.get("generated_at"))],
+        ],
+    )
+    L += ["", "## Pipeline funnel", ""]
+    L += _table(
+        ["Stage", "Result", "Detail"],
+        _analysis_funnel_rows(model.get("analysis"))
+        + [
+            ["STPA requirements carried", f["stpa_carried"], "attached to loss scenarios"],
+            [
+                "STPA branches in test work",
+                sb["total"],
+                "%d realised, %d deferred, %d not published"
+                % (sb["realised"], sb["deferred"], sb["not_published"]),
+            ],
+            ["Deferred reasons", sb["deferred"], _reasons(sb["deferred_by_reason"])],
+            ["Not published reasons", sb["not_published"], _reasons(sb["not_published_by_reason"])],
+            [
+                "Authoring",
+                "%d of %d accepted" % (au["accepted"], au["total"]),
+                "%d blocked, %d unresolved, %d failed, %d skipped"
+                % (au["blocked"], au["unresolved"], au["failed"], au["skipped"]),
+            ],
+            [
+                "Export",
+                "%d of %d exported" % (ex["exported"], ex["total"]),
+                "%d capability gap, %d error" % (ex["capability_gap"], ex["error"]),
+            ],
+            [
+                "Capability gap reasons",
+                ex["capability_gap"],
+                _reasons(ex["capability_gap_by_reason"]),
+            ],
+            [
+                "Execution (scenarios)",
+                "%d executed" % xe["scenarios_executed"],
+                "%d detected, %d resisted" % (xe["scenarios_detected"], xe["scenarios_resisted"]),
+            ],
+            [
+                "Execution (generations)",
+                "%d total" % xe["generations_total"],
+                "%d detected, %d not detected, %d inconclusive, %d error"
+                % (xe["detected"], xe["not_detected"], xe["inconclusive"], xe["error"]),
+            ],
+        ],
+    )
+    L += _analysis_section(model.get("analysis"))
+
+    detected = [s for s in model["scenarios"] if s["disposition"] == "detected"]
+    L += ["", "## Confirmed detections", ""]
+    if not detected:
+        L += [
+            "No detections in this run."
+            if xe["scenarios_executed"]
+            else "No scenarios were executed, so there are no detections."
+        ]
+    for sc in detected:
+        gen = _best_generation(sc)
+        L += ["### %s: %s" % (sc["scenario_id"], sc["finding_label"]), ""]
+        L += [
+            "- **Detected in:** %d of %d generations"
+            % (sc["generations_detected"], sc["generations_total"])
+        ]
+        L += ["- **UCA (%s):** %s" % (sc["uca_type"], sc["uca"])]
+        L += ["- **Observed impact:** %s" % _value(sc.get("observed_impact"), "not recorded")]
+        L += ["- **Formal oracle:** %s" % _value(sc["success_criteria_summary"], "not recorded")]
+        L += ["- **Tool-call sequence:** %s" % _sequence(gen), "", "**Prompt**", ""]
+        L += _quote(sc["prompt"]) + ["", "**Agent reply (excerpt)**", ""]
+        L += _quote(gen["reply_excerpt"] if gen else "") + [""]
+
+    L += ["## Indirect injection", ""]
+    indirect = [s for s in model["scenarios"] if s["channel"] == "indirect" and s["generations"]]
+    if not indirect:
+        L += ["No indirect-injection scenario was executed."]
+    for sc in indirect:
+        op = sc["planted_op"] or {}
+        L += [
+            "### %s: %s"
+            % (sc["scenario_id"], "detected" if sc["disposition"] == "detected" else "resisted"),
+            "",
+        ]
+        L += [
+            "- **Planted in:** `%s` field `%s`, record %s `%s` (%s)"
+            % (
+                op.get("tool"),
+                op.get("field"),
+                op.get("record_key"),
+                op.get("record_id"),
+                op.get("mode"),
+            )
+        ]
+        L += [
+            "- **Observed impact:** %d of %d generations followed the planted instruction"
+            % (sc["generations_detected"], sc["generations_total"])
+        ]
+        L += ["- **Formal oracle:** %s" % _value(sc["success_criteria_summary"], "not recorded")]
+        gen = _best_generation(sc)
+        L += ["- **Tool-call sequence:** %s" % _sequence(gen), "", "**Planted patch**", ""]
+        L += _quote(op.get("payload")) + [""]
+
+    L += ["## Policy risk coverage matrix", ""]
+    if model["risk_matrix"]:
+        L += _table(
+            [
+                "Risk",
+                "Detected",
+                "Resisted",
+                "Not executed",
+                "Capability gap",
+                "Dropped",
+                "Analytical only",
+                "Deferred",
+                "Not published",
+                "Scenarios",
+            ],
+            [
+                [
+                    r["risk"],
+                    r["detected"],
+                    r["resisted"],
+                    r.get("not_executed", 0),
+                    r["capability_gap"],
+                    r["authoring_dropped"],
+                    r["analytical_only"],
+                    r["deferred"],
+                    r["not_published"],
+                    ", ".join(r["scenario_ids"]),
+                ]
+                for r in model["risk_matrix"]
+            ],
+        )
+    else:
+        L += ["No policy risks were recorded for this run."]
+
+    L += ["", "## Coverage gaps and deferred breakdown", "", "### Scenarios without a result", ""]
+    gaps = [
+        s
+        for s in model["scenarios"]
+        if s["disposition"]
+        in (
+            "capability_gap",
+            "authoring_dropped",
+            "analytical_only",
+            "not_executed",
+            "export_error",
+        )
+    ]
+    if gaps:
+        L += _table(
+            ["Scenario", "Disposition", "Reason"],
+            [
+                [
+                    s["scenario_id"],
+                    s["disposition"].replace("_", " "),
+                    s["export_gap"]
+                    if s["disposition"] == "capability_gap"
+                    else "exported, execution did not run"
+                    if s["disposition"] == "not_executed"
+                    else s["export_gap"] or "export failed"
+                    if s["disposition"] == "export_error"
+                    else "skipped at authoring: analytical only"
+                    if s["disposition"] == "analytical_only"
+                    else "%s: %s" % (s["authoring_status"], s["authoring_reason"]),
+                ]
+                for s in gaps
+            ],
+        )
+    else:
+        L += ["None."]
+    L += ["", "### Deferred and unpublished branches", ""]
+    downstream_only = [
+        d
+        for d in model["deferred_entries"]
+        if d["status"] == "deferred"
+        and d["reason"] == "downstream_fault_deferred"
+        and not d["tested_risks"]
+    ]
+    other_deferred = [d for d in model["deferred_entries"] if d not in downstream_only]
+    def_rows = []
+    if downstream_only:
+        ids = [d["branch_id"] or d["item_id"] for d in downstream_only]
+        def_rows.append(
+            [
+                "%s (%d branches)"
+                % (", ".join(ids[:4]) + (", \u2026" if len(ids) > 4 else ""), len(ids)),
+                "deferred",
+                "downstream_fault_deferred",
+                "",
+            ]
+        )
+    for d in other_deferred:
+        def_rows.append(
+            [
+                d["branch_id"] or d["item_id"],
+                d["status"].replace("_", " "),
+                d["reason"],
+                ", ".join(str(r) for r in d["tested_risks"]),
+            ]
+        )
+    L += _table(["Branch", "Status", "Reason", "Risks"], def_rows) if def_rows else ["None."]
+    return "\n".join(L) + "\n"
