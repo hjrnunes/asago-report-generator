@@ -27,6 +27,16 @@ def test_loader_projects_slim_envelopes(tmp_path):
         "risk_id": "risk-a",
         "risk_name": "Example A",
         "taxonomy": "example-taxonomy",
+        "grounding_confidence": "high",
+        "accepted_by": "query_gen",
+        "evidence": [
+            {
+                "doc": "desk-policy.md",
+                "section": "2. Credits",
+                "page": None,
+                "text": "Credits need supervisor review.",
+            }
+        ],
     }
     stpa = env["stpa_analysis"]["payload"]
     assert env["stpa_analysis"]["schema_version"] == "stpa-analysis-v1-summary"
@@ -70,7 +80,7 @@ def test_loader_projects_slim_envelopes(tmp_path):
         "structure.constraint_unenforced",
     ]
     text = json.dumps(bundle)
-    for marker in (*LEAK_MARKERS, "/home/", "llm_calls", "risk_attributions", '"spans"', "budgets"):
+    for marker in (*LEAK_MARKERS, "/home/", "llm_calls", "risk_attributions", "budgets"):
         assert marker not in text, marker
 
 

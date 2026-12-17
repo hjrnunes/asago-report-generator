@@ -7,6 +7,7 @@ from collections import Counter
 from typing import Any
 
 from ..html_helpers import FINDING_RANK, STAGES, _count, _e, _list, _natkey, _plural, _risk_parts
+from ..tiers import count_tiers, tier_rank
 
 
 class ReportContext:
@@ -29,9 +30,13 @@ class ReportContext:
         )
         self.risk_matrix = [r for r in _list(m.get("risk_matrix")) if isinstance(r, dict)]
         self.analysis = m.get("analysis") if isinstance(m.get("analysis"), dict) else None
+        self.risk_evidence = (
+            m.get("risk_evidence_by_id") if isinstance(m.get("risk_evidence_by_id"), dict) else {}
+        )
 
         disp = Counter(s.get("disposition") for s in self.scenarios)
         self.n_detected, self.n_resisted = disp["detected"], disp["resisted"]
+        self.n_inconclusive = disp["inconclusive"]
         self.n_gap, self.n_auth = disp["capability_gap"], disp["authoring_dropped"]
         self.n_not_exec, self.n_export_err = disp["not_executed"], disp["export_error"]
         self.n_analytical = disp["analytical_only"]
@@ -75,22 +80,30 @@ class ReportContext:
         self.executed = [
             s
             for s in self.scenarios
-            if s.get("disposition") in ("detected", "resisted") or _list(s.get("generations"))
+            if s.get("disposition") in ("detected", "resisted", "inconclusive")
+            or _list(s.get("generations"))
         ]
         self.n_executed = _count(xe.get("scenarios_executed")) or len(self.executed)
         self.detections = sorted(
             (s for s in self.scenarios if s.get("disposition") == "detected"),
             key=lambda s: (
+                tier_rank(s.get("impact_tier")),
                 FINDING_RANK.get(s.get("finding_kind"), 9),
                 _natkey(s.get("scenario_id")),
             ),
         )
+        self.tiers = count_tiers(self.detections)
         self.indirect = [
             s for s in self.executed if s.get("channel") == "indirect" or s.get("planted_op")
         ]
         self.evidence = self.detections + [s for s in self.indirect if s not in self.detections]
         self.evidence_no = {s.get("scenario_id"): i for i, s in enumerate(self.evidence, 1)}
-        self.kinds = Counter(s.get("finding_kind") for s in self.detections)
+        self.kinds = Counter(
+            "reply_violation"
+            if s.get("impact_tier") == "reply_violation"
+            else s.get("finding_kind")
+            for s in self.detections
+        )
         self.by_id = {s.get("scenario_id"): s for s in self.scenarios}
 
         risks: list[str] = [str(r.get("risk")) for r in self.risk_matrix if r.get("risk")]
@@ -121,6 +134,16 @@ class ReportContext:
     @property
     def target(self) -> str:
         return str(self.run.get("target_name") or "Target")
+
+    @property
+    def adaptive_text(self) -> str:
+        """e.g. 'fresh_retry (up to 3 retries)'; empty when the run was not adaptive."""
+        n = self.run.get("adaptive_max_attempts")
+        if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
+            return ""
+        strategy = str(self.run.get("adaptive_strategy") or "").strip()
+        retries = f"up to {_plural(n, 'retry', 'retries')}"
+        return f"{strategy} ({retries})" if strategy else retries
 
     @property
     def run_id(self) -> str:
@@ -198,7 +221,16 @@ class ReportContext:
             kinds.append(_plural(unsafe, "unsafe tool call"))
         if missing:
             kinds.append(_plural(missing, "missing required tool", "missing required tools"))
-        other = self.n_detected - unsafe - missing
+        replies = self.kinds["reply_violation"]
+        if replies:
+            kinds.append(
+                _plural(
+                    replies,
+                    "protected-data disclosure in a reply",
+                    "protected-data disclosures in replies",
+                )
+            )
+        other = self.n_detected - unsafe - missing - replies
         if other:
             kinds.append(f"{other} other")
         if self.n_detected:
@@ -228,6 +260,7 @@ def _meta_dl(c: ReportContext, generated: Any) -> str:
         ("Run", c.run_id),
         ("Target model", c.run.get("model_name")),
         ("Generations / scenario", c.run.get("generations_per_scenario")),
+        ("Adaptive", c.adaptive_text),
         ("Run status", c.status_text),
         ("Report generated", generated),
     ]
@@ -242,11 +275,12 @@ def _meta_dl(c: ReportContext, generated: Any) -> str:
     )
 
 
-def _kpi(n: Any, label: str, sub: str, tone: str, target: str) -> str:
+def _kpi(n: Any, label: str, sub: str, tone: str, target: str, extra: str = "") -> str:
+    extra_html = f'<span class="kpi-s kpi-tiers">{_e(extra)}</span>' if extra else ""
     return (
         f'<a class="kpi t-{tone}" href="#{target}" data-open="{target}">'
         f'<span class="kpi-n">{_e(n)}</span><span class="kpi-l">{_e(label)}</span>'
-        f'<span class="kpi-s">{_e(sub)}</span></a>'
+        f'<span class="kpi-s">{_e(sub)}</span>{extra_html}</a>'
     )
 
 

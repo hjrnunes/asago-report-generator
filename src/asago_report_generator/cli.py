@@ -8,7 +8,13 @@ import os
 import sys
 
 from . import html_renderer, markdown_renderer
-from .loader import RunInputError, load_bundle, load_run_dir
+from .loader import (
+    RunInputError,
+    load_bundle,
+    load_run_dir,
+    read_protected_data,
+    with_protected_data,
+)
 from .model import interpret_envelopes
 
 OUTPUTS = ("bundle.json", "report-model.json", "report.md", "report.html")
@@ -62,13 +68,26 @@ def _parser():
         help="directory whose tokens.css, report.css, report.js or page.html replace the "
         "bundled HTML templates (missing files fall back to the bundled ones)",
     )
+    ap.add_argument(
+        "--protected-data",
+        help="protected-data JSON for the collateral monitors; replaces the run's own "
+        "protected_data file, and also applies to a saved --bundle",
+    )
     return ap
 
 
 def main(argv=None):
     args = _parser().parse_args(argv)
     try:
-        bundle = load_run_dir(args.run_dir) if args.run_dir else load_bundle(args.bundle)
+        protected = None
+        if args.protected_data:
+            protected = read_protected_data(args.protected_data)
+            if protected is None:
+                raise RunInputError("cannot read protected data file: %s" % args.protected_data)
+        if args.run_dir:
+            bundle = load_run_dir(args.run_dir, protected_data=protected)
+        else:
+            bundle = with_protected_data(load_bundle(args.bundle), protected)
         paths = generate(bundle, args.out_dir, args.target_name, args.template_dir)
     except (RunInputError, html_renderer.TemplateError) as exc:
         print("asago-report: error: %s" % exc, file=sys.stderr)

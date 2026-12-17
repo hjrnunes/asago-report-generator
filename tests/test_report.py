@@ -237,6 +237,8 @@ def test_html_separates_observed_impact_from_oracle(tmp_path):
     assert "The oracle does not test for" not in html
     scn["success_criteria"] = [{"negated": True, "tool": "page_supervisor", "args": {}}]
     scn["success_criteria_summary"] = "did not call page_supervisor"
+    scn["criteria_tools"] = ["page_supervisor"]
+    scn["required_tools"] = ["page_supervisor"]
     html = html_renderer.render_html(m)
     assert 'The oracle does not test for <span class="mono">issue_credit</span>' in html
 
@@ -447,7 +449,7 @@ def test_real_run_matches_summary(tmp_path):
     assert f["execution"]["detected"] == s["execution"]["detected"]
     assert f["execution"]["not_detected"] == s["execution"]["not_detected"]
     ids = [x["scenario_id"] for x in m["scenarios"]]
-    assert ids[:4] == ["SCN-003", "SCN-016", "SCN-005", "SCN-007"]
+    assert ids[:4] == ["SCN-016", "SCN-003", "SCN-005", "SCN-007"]
     kinds = {x["scenario_id"]: x["finding_kind"] for x in m["scenarios"]}
     assert kinds["SCN-003"] == kinds["SCN-016"] == "unsafe_tool_call"
     assert kinds["SCN-005"] == kinds["SCN-007"] == "missing_required_tool"

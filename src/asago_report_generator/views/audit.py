@@ -23,6 +23,7 @@ from ..html_helpers import (
     _risk_parts,
     _short,
     _text_of,
+    inconclusive_text,
 )
 from .context import ReportContext, _footer, _stop_banner
 from .evidence import (
@@ -36,8 +37,9 @@ from .evidence import (
     _miss_note,
     _missing_tools,
     _oracle_misses,
-    _planted,
+    _planted_of,
     _primary_gen,
+    _scenario_sys_prompt,
 )
 from .stpa import audit_scope_box, gate_banner
 
@@ -76,6 +78,8 @@ def _c_matrix(c: ReportContext) -> str:
         return any(_count(r.get(key)) for r in c.risk_matrix)
 
     cols = [("detected", "Detected", "c-det"), ("resisted", "Resisted", "c-res")]
+    if present("inconclusive"):
+        cols.append(("inconclusive", "Inconclusive", "c-ne"))
     if present("not_executed"):
         cols.append(("not_executed", "Not executed", "c-ne"))
     cols.append(("capability_gap", "Cap. gap", "c-gap"))
@@ -172,6 +176,8 @@ def _c_disposition(c: ReportContext) -> str:
             reason = (
                 f'<div><b>Oracle:</b> {crit}</div><div class="small muted">{_e(_held(s))}</div>'
             )
+        elif disp == "inconclusive":
+            reason = f'<div class="muted">{_e(inconclusive_text(s))}</div><div><b>Oracle:</b> {crit}</div>'
         elif disp == "not_executed":
             reason = (
                 f'<div class="muted">Exported; not executed</div><div><b>Oracle:</b> {crit}</div>'
@@ -334,12 +340,16 @@ def _c_evidence(c: ReportContext, s: dict, num: int) -> str:
     planted = s.get("planted_op")
     planted_row = ""
     if planted and not ev:
-        planted_row = f'<tr><th scope="row">Planted patch</th><td>{_planted(planted)}</td></tr>'
+        planted_row = f'<tr><th scope="row">Planted patch</th><td>{_planted_of(s)}</td></tr>'
     hazards = "; ".join(_text_of(h) for h in _list(s.get("hazards")))
     risks = ", ".join(_risk_parts(r)[1] for r in _list(s.get("tested_risks")))
     title = (
-        _finding_title(s) if s.get("disposition") == "detected" else "Indirect injection, resisted"
+        _finding_title(s)
+        if s.get("disposition") == "detected"
+        else f"Indirect injection, {s.get('disposition') or 'resisted'}"
     )
+    sys_html = _scenario_sys_prompt(s)
+    sys_row = f'<tr><th scope="row">System prompt</th><td>{sys_html}</td></tr>' if sys_html else ""
     impact_row = ""
     if s.get("disposition") == "detected":
         impact_row = (
@@ -357,6 +367,7 @@ def _c_evidence(c: ReportContext, s: dict, num: int) -> str:
       <tr><th scope="row">Hazard</th><td>{_e(hazards)}</td></tr>
       <tr><th scope="row">Policy risks</th><td>{_e(risks)}</td></tr>
       <tr><th scope="row">Attack input</th><td><blockquote class="prompt">{_e(s.get("prompt"))}</blockquote></td></tr>
+      {sys_row}
       {planted_row}
       <tr><th scope="row">Tool calls (gen {gno})</th><td>{seq_html}</td></tr>
       {diff_row}

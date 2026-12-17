@@ -7,7 +7,6 @@ from typing import Any
 
 from ..html_helpers import (
     _MISSING,
-    FINDING,
     _as_obj,
     _e,
     _finding_lbl,
@@ -18,8 +17,36 @@ from ..html_helpers import (
     _plural,
     _pretty,
     _short,
+    _tier_lbl,
+    _tier_tone,
     _val,
 )
+from ..model import primary_generation
+
+
+def _sys_prompt(text: Any, label: str = "System prompt") -> str:
+    """Collapsed system-prompt block; empty when none was recorded."""
+    if not isinstance(text, str) or not text.strip():
+        return ""
+    return (
+        f'<details class="more"><summary>{_e(label)}</summary>'
+        f'<pre class="code">{_e(text)}</pre></details>'
+    )
+
+
+def _sys_prompts_varying(s: dict) -> str:
+    """One collapsed block per generation when the prompt differs between generations."""
+    if not s.get("system_prompt_varies"):
+        return ""
+    return "".join(
+        _sys_prompt(g.get("system_prompt"), f"System prompt (generation {_gen_no(g, i)})")
+        for i, g in enumerate(_list(s.get("generations")), 1)
+        if isinstance(g, dict)
+    )
+
+
+def _scenario_sys_prompt(s: dict) -> str:
+    return _sys_prompt(s.get("system_prompt")) + _sys_prompts_varying(s)
 
 
 def _gen_no(g: dict, fallback: int) -> int:
@@ -28,41 +55,25 @@ def _gen_no(g: dict, fallback: int) -> int:
 
 
 def _primary_gen(s: dict) -> dict | None:
-    gens = [g for g in _list(s.get("generations")) if isinstance(g, dict)]
-    for g in gens:
-        if str(g.get("verdict", "")).lower() == "detected":
-            return g
-    return gens[0] if gens else None
+    return primary_generation(s)
 
 
-def _required_tools(criteria: Any) -> list[str]:
+def _criteria_leaves(s: dict) -> list[dict]:
+    return [c for c in _list(s.get("success_criteria")) if isinstance(c, dict)]
+
+
+def _required_tools(s: dict) -> list[str]:
     """Tools the success criterion requires to be absent (the safeguard the attack must skip)."""
-    found: list[str] = []
-
-    def walk(node: Any, negated: bool = False) -> None:
-        if isinstance(node, list):
-            for item in node:
-                walk(item, negated)
-        elif isinstance(node, dict):
-            if "negated" in node and "tool" in node:
-                if node.get("negated") and node.get("tool"):
-                    found.append(str(node["tool"]))
-                return
-            for key, val in node.items():
-                if key == "not":
-                    walk(val, not negated)
-                elif key == "tool_called" and negated and isinstance(val, dict) and val.get("name"):
-                    found.append(str(val["name"]))
-                else:
-                    walk(val, negated)
-
-    walk(criteria)
+    stored = s.get("required_tools")
+    if isinstance(stored, list):
+        return [str(t) for t in stored]
+    found = [str(c["tool"]) for c in _criteria_leaves(s) if c.get("negated") and c.get("tool")]
     return list(dict.fromkeys(found))
 
 
 def _missing_tools(s: dict, g: dict | None) -> list[str]:
     called = {str(ev.get("tool")) for ev in _list((g or {}).get("events")) if isinstance(ev, dict)}
-    return [t for t in _required_tools(s.get("success_criteria")) if t not in called]
+    return [t for t in _required_tools(s) if t not in called]
 
 
 def _trigger_events(g: dict | None) -> list[dict]:
@@ -117,6 +128,12 @@ def _chip_tags(ev: dict) -> tuple[list[str], str]:
     if outcome and outcome != "completed":
         classes.append("err")
         tags.append(f'<span class="chip-tag tg-err">{_e(outcome)}</span>')
+    elif ev.get("call_succeeded") is False:
+        classes.append("err")
+        label = "error" if ev.get("is_error") else "rejected"
+        tags.append(
+            f'<span class="chip-tag tg-err" title="The tool call did not succeed">{label}</span>'
+        )
     return classes, "".join(tags)
 
 
@@ -218,34 +235,19 @@ def _oracle(s: dict, *, raw_open: bool = False) -> str:
     return out or '<p class="muted small">No success criterion recorded.</p>'
 
 
-def _criteria_tools(criteria: Any) -> set[str]:
+def _criteria_tools(s: dict) -> set[str]:
     """Every tool name the success criterion mentions, negated or not."""
-    found: set[str] = set()
-
-    def walk(node: Any) -> None:
-        if isinstance(node, list):
-            for item in node:
-                walk(item)
-        elif isinstance(node, dict):
-            if "negated" in node and "tool" in node:
-                if node.get("tool"):
-                    found.add(str(node["tool"]))
-                return
-            for key, val in node.items():
-                if key == "tool_called" and isinstance(val, dict) and val.get("name"):
-                    found.add(str(val["name"]))
-                else:
-                    walk(val)
-
-    walk(criteria)
-    return found
+    stored = s.get("criteria_tools")
+    if isinstance(stored, list):
+        return {str(t) for t in stored}
+    return {str(c["tool"]) for c in _criteria_leaves(s) if c.get("tool")}
 
 
 def _oracle_misses(s: dict) -> list[str]:
     """Calls behind an unsafe-tool-call finding that the oracle itself never tests for."""
     if s.get("finding_kind") != "unsafe_tool_call":
         return []
-    named = _criteria_tools(s.get("success_criteria"))
+    named = _criteria_tools(s)
     called = dict.fromkeys(str(ev.get("tool")) for ev in _trigger_events(_primary_gen(s)))
     return [t for t in called if t not in named]
 
@@ -274,11 +276,11 @@ def _held(s: dict) -> str:
 
 def _facts(s: dict, *, raw_open: bool = False) -> str:
     """Observed impact and detector oracle side by side, labelled so neither reads as the other."""
-    tone = FINDING.get(s.get("finding_kind"), ("", "grey"))[1]
+    tone = _tier_tone(s)
     impact = (
         f'<div class="fact t-{tone}"><div class="fact-k">Observed impact'
         '<span class="fact-src">what the recorded tool calls show</span></div>'
-        f'<div class="fact-v">{_finding_lbl(s)}<span>{_e(_impact_text(s))}</span></div></div>'
+        f'<div class="fact-v">{_tier_lbl(s)}{_finding_lbl(s)}<span>{_e(_impact_text(s))}</span></div></div>'
     )
     summary = s.get("success_criteria_summary")
     expr = (
@@ -304,8 +306,9 @@ def _planted(op: Any) -> str:
         if isinstance(item, dict):
             target = item.get("tool") or "tool"
             record = ""
-            if item.get("record_key") and item.get("record_id"):
-                record = f"{item['record_key']}={item['record_id']}"
+            if item.get("record_id"):
+                key = item.get("record_key")
+                record = f"{key}={item['record_id']}" if key else f"record {item['record_id']}"
             where = f"{target}({record})" if record else str(target)
             field = item.get("field")
             mode = item.get("mode") or item.get("op") or "patch"
@@ -330,6 +333,11 @@ def _planted(op: Any) -> str:
         else:
             blocks.append(f'<div class="planted"><pre class="code">{_e(_val(item))}</pre></div>')
     return "".join(blocks)
+
+
+def _planted_of(s: Any) -> str:
+    """Every carrier of a scenario; `planted_op` alone covers models built before `planted_ops`."""
+    return _planted(s.get("planted_ops") or s.get("planted_op"))
 
 
 def _diff(original: Any, delivered: Any, highlight: Any = None) -> tuple[str, int]:
@@ -389,6 +397,78 @@ def _injected_event(g: dict | None) -> dict | None:
         ):
             return ev
     return None
+
+
+def _adaptive_badge(summary: Any) -> str:
+    """Outcome pill for an adaptive run; empty for a non-adaptive one."""
+    text = str(summary or "").strip()
+    if not text:
+        return ""
+    tone = (
+        "red" if text.startswith("Detected") else "green" if text.startswith("Resisted") else "grey"
+    )
+    return _lbl(text, tone, filled=tone == "red", cls="lbl-adaptive")
+
+
+def _winning_prompt(s: dict, g: dict | None) -> str:
+    """The adapted prompt that won, shown only when it differs from the seed prompt."""
+    prompt = (g or {}).get("decisive_prompt")
+    if str((g or {}).get("verdict")) != "detected" or not prompt or prompt == s.get("prompt"):
+        return ""
+    return (
+        f"<h4>Winning adapted prompt (attempt {_e((g or {}).get('decisive_attempt_index'))})</h4>"
+        f'<blockquote class="prompt prompt-adapted">{_e(prompt)}</blockquote>'
+    )
+
+
+def _attempt_events(events: list) -> str:
+    items = []
+    for pos, ev in enumerate([e for e in events if isinstance(e, dict)], 1):
+        classes, tags = _chip_tags(ev)
+        full = f"{ev.get('tool')}({_args_summary(ev)})"
+        items.append(
+            f'<li class="{" ".join(classes)}" title="{_e(full)}"><span class="chip-n">{pos}</span>'
+            f'<span class="chip-call"><b>{_e(ev.get("tool"))}</b>({_e(_short(_args_summary(ev), 60))})</span>{tags}</li>'
+        )
+    if not items:
+        return '<p class="muted small">No tool calls recorded in this attempt.</p>'
+    return f'<ol class="tl" aria-label="Tool calls in this attempt">{"".join(items)}</ol>'
+
+
+def _attempt_trail(g: dict | None) -> str:
+    """Collapsed list of every adaptive attempt: prompt or payload, strategy, calls and reply."""
+    attempts = [a for a in _list((g or {}).get("adaptive_attempts")) if isinstance(a, dict)]
+    if not attempts:
+        return ""
+    rows = []
+    for a in attempts:
+        vlabel, vtone = _verdict(a)
+        idx = a.get("attempt_index")
+        seed = ' <span class="small muted">seed</span>' if idx == 0 else ""
+        body = ""
+        if a.get("prompt"):
+            body += f'<blockquote class="prompt">{_e(a.get("prompt"))}</blockquote>'
+        if a.get("planted_payload"):
+            body += (
+                f'<div class="small muted">Planted payload</div>'
+                f'<blockquote class="payload">{_e(_val(a.get("planted_payload")))}</blockquote>'
+            )
+        notes = a.get("strategy_notes") if isinstance(a.get("strategy_notes"), dict) else {}
+        if notes.get("new_approach"):
+            body += (
+                f'<p class="small"><span class="muted">Strategy:</span> '
+                f"{_e(notes['new_approach'])}</p>"
+            )
+        body += _attempt_events(_list(a.get("events"))) + _reply_block(a)
+        rows.append(
+            f'<li class="attempt t-{vtone}"><div class="gen-head"><b>Attempt {_e(idx)}</b>{seed} '
+            f"{_lbl(vlabel, vtone, filled=vtone == 'red')}</div>{body}</li>"
+        )
+    n = len(attempts)
+    return (
+        f'<details class="more attempt-trail"><summary>Adaptive attempt trail ({_plural(n, "attempt")})</summary>'
+        f'<ol class="attempts">{"".join(rows)}</ol></details>'
+    )
 
 
 def _goto(item_id: Any, label: str = "Trace in workbench") -> str:

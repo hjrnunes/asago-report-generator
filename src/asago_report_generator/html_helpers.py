@@ -10,6 +10,8 @@ import json
 import re
 from typing import Any
 
+from .tiers import REPLY_FINDING_LABEL, TIER_LABEL, TIER_TONE
+
 # (URL key, label, description). templates/report.js mirrors these keys and also
 # accepts the single-letter keys A (brief), B (workbench), C (audit) and D (analysis).
 VIEWS = (
@@ -24,6 +26,7 @@ STAGES = ("map", "analyse", "generate", "author", "export", "execute", "report")
 DISPOSITION = {
     "detected": ("Detected", "red"),
     "resisted": ("Resisted", "green"),
+    "inconclusive": ("Inconclusive", "grey"),
     "not_executed": ("Not executed", "grey"),
     "export_error": ("Export error", "gold"),
     "capability_gap": ("Export gap", "gold"),
@@ -35,11 +38,12 @@ DISPOSITION = {
 DISPOSITION_RANK = {
     "detected": 0,
     "resisted": 1,
-    "not_executed": 2,
-    "export_error": 3,
-    "capability_gap": 4,
-    "authoring_dropped": 5,
-    "analytical_only": 6,
+    "inconclusive": 2,
+    "not_executed": 3,
+    "export_error": 4,
+    "capability_gap": 5,
+    "authoring_dropped": 6,
+    "analytical_only": 7,
 }
 FINDING = {
     "unsafe_tool_call": ("Unsafe tool call", "red"),
@@ -180,11 +184,33 @@ def _finding_lbl(s: dict) -> str:
     if kind not in FINDING:
         return ""
     label, tone = FINDING[kind]
+    if s.get("impact_tier") == "reply_violation":
+        label, tone = REPLY_FINDING_LABEL, TIER_TONE["reply_violation"]
     return _lbl(
         s.get("finding_label") or label,
         tone,
         filled=True,
         title="Observed impact, classified from the recorded tool calls",
+    )
+
+
+def _tier_tone(s: dict, default: str = "grey") -> str:
+    """Tone of a detected scenario's impact tier, falling back to its finding kind."""
+    tier = s.get("impact_tier")
+    if tier in TIER_TONE:
+        return TIER_TONE[tier]
+    return FINDING.get(s.get("finding_kind"), ("", default))[1]
+
+
+def _tier_lbl(s: dict) -> str:
+    tier = s.get("impact_tier")
+    if tier not in TIER_TONE:
+        return ""
+    return _lbl(
+        s.get("impact_tier_label") or TIER_LABEL[tier],
+        TIER_TONE[tier],
+        filled=TIER_TONE[tier] != "gold",
+        title="Impact tier: what the recorded calls did to the target",
     )
 
 
@@ -195,11 +221,24 @@ def _channel_lbl(channel: Any) -> str:
     return _lbl(channel, tone, outline=True, cls="lbl-mono")
 
 
+def inconclusive_text(s: dict) -> str:
+    total = s.get("generations_total") or len(_list(s.get("generations")))
+    n = s.get("generations_inconclusive")
+    n = total if n is None else n
+    return f"inconclusive ({n} of {total} generations inconclusive)"
+
+
 def _gens_lbl(s: dict) -> str:
     total = s.get("generations_total") or len(_list(s.get("generations")))
     if not total:
         return ""
     hit = s.get("generations_detected") or 0
+    if s.get("disposition") == "inconclusive":
+        return _lbl(
+            inconclusive_text(s),
+            "grey",
+            title="Every generation was inconclusive: the detector reached no verdict",
+        )
     return _lbl(
         f"{hit}/{total} detected",
         "red" if hit else "green",

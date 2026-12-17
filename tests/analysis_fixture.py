@@ -32,7 +32,23 @@ def _risks_json():
                 "risk_id": r,
                 "risk_name": "Example %s" % r.split("-")[1].upper(),
                 "taxonomy": "example-taxonomy",
-                "evidence": [{"document": "/home/someone/docs/desk-policy.md", "text": "quote"}],
+                "grounding_confidence": "high" if r == "risk-a" else "medium",
+                "accepted_by": "query_gen" if r == "risk-a" else "expansion",
+                "evidence": [
+                    {
+                        "document": "/home/someone/docs/desk-policy.md",
+                        "section": "2. Credits",
+                        "page": None,
+                        "text": "Credits need supervisor review.",
+                    },
+                    {
+                        "document": "/home/someone/docs/desk-policy.md",
+                        "section": "2. Credits",
+                        "text": "Credits need supervisor review.",
+                    },
+                ]
+                if r != "risk-g"
+                else [],
             }
             for r in RISKS
         ],
@@ -136,7 +152,23 @@ def _snapshot(refused):
                 message="capped",
             ),
         ],
-        "spans": [{"id": "SP-1", "text": "SPAN-TEXT-SHOULD-NOT-LEAK"}],
+        "spans": [
+            {"id": "SP-1", "document": "doc-use-case", "text": "The assistant may close tickets."},
+            {"id": "SP-2", "document": "doc-use-case", "text": "Credits need supervisor review."},
+            {"id": "SP-9", "document": "doc-use-case", "text": "SPAN-TEXT-SHOULD-NOT-LEAK"},
+        ],
+        "responsibilities": [
+            _rec("R-1", statement="Review credits.", traces_to=["SC-1"], serves=[], role="required")
+        ],
+        "responsibility_constraints": [
+            _rec(
+                "RC-1",
+                responsibility="R-1",
+                statement="Issue a credit only after supervisor review.",
+                basis="source",
+                evidence=[{"kind": "span", "ref": "SP-2"}],
+            )
+        ],
         "risk_attributions": [{"id": "RA-1", "note": "ATTRIBUTION-ROW"}],
         "questions": [{"id": "Q-1"}],
         "answers": [{"id": "ANS-1"}],
@@ -201,6 +233,8 @@ def _snapshot(refused):
         _rec(
             "REQ-1",
             loss_scenarios=["LS-1", "LS-3"],
+            derived_from=[{"kind": "record", "ref": "UCA-1"}],
+            evidence=[{"kind": "span", "ref": "SP-1"}, {"kind": "span", "ref": "SP-2"}],
             statement="The assistant must not issue a credit without review.",
             direction="forbidden",
             role="required",

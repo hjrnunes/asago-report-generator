@@ -9,7 +9,6 @@ from typing import Any
 from ..html_helpers import (
     DISPOSITION,
     DISPOSITION_RANK,
-    FINDING,
     FINDING_RANK,
     MIDDOT,
     _branch_prefix,
@@ -28,10 +27,17 @@ from ..html_helpers import (
     _pretty,
     _risk,
     _risk_parts,
+    _tier_lbl,
+    _tier_tone,
     _val,
+    inconclusive_text,
 )
+from ..tiers import tier_rank
+from .collateral import collateral_callout, collateral_label
 from .context import ReportContext, _reason_html, _stop_banner
 from .evidence import (
+    _adaptive_badge,
+    _attempt_trail,
     _chip_tags,
     _delivery,
     _diff,
@@ -40,12 +46,14 @@ from .evidence import (
     _gen_no,
     _missing_tools,
     _oracle,
-    _planted,
+    _planted_of,
     _reply_block,
     _score,
+    _sys_prompt,
     _verdict,
+    _winning_prompt,
 )
-from .stpa import lineage_html
+from .stpa import doc_section, lineage_html, risk_evidence_html, rules_html
 
 
 def _step(num: int, title: str, state: str, body: str, *, tone: str = "", tag: str = "") -> str:
@@ -67,12 +75,30 @@ def _stop_box(stage: str, status: Any, reason_html: str, tone: str, note: str = 
     )
 
 
-def _b_risks(risks: list) -> str:
+def _risk_trace(row: Any) -> str:
+    if not isinstance(row, dict) or not row.get("evidence"):
+        return ""
+    where = list(
+        dict.fromkeys(doc_section(e) for e in _list(row.get("evidence")) if isinstance(e, dict))
+    )
+    meta = (
+        f'<div class="small muted risk-where">{_e("; ".join(w for w in where[:2] if w))}'
+        f"{' (+%d more)' % (len(where) - 2) if len(where) > 2 else ''}</div>"
+        if any(where)
+        else ""
+    )
+    # Every scenario repeats its risks, so the inspector shows a few clauses; Analysis has them all.
+    return meta + risk_evidence_html(row, cap=4)
+
+
+def _b_risks(risks: list, evidence: dict | None = None) -> str:
     if not risks:
         return '<p class="muted small">No policy risks were recorded for this item.</p>'
+    evidence = evidence or {}
     rows = [
         f'<li>{_risk(r, show_slug=True)}<button type="button" class="btn-link small no-print" '
-        f'data-risk-filter="{_e(r)}" title="Show only items that test this risk">filter list</button></li>'
+        f'data-risk-filter="{_e(r)}" title="Show only items that test this risk">filter list</button>'
+        f"{_risk_trace(evidence.get(str(r)))}</li>"
         for r in risks
     ]
     head = f'<ul class="b-risks">{"".join(rows[:5])}</ul>'
@@ -81,6 +107,17 @@ def _b_risks(risks: list) -> str:
     return (
         head + f'<details class="more"><summary>Show {len(rows) - 5} more policy risks</summary>'
         f'<ul class="b-risks">{"".join(rows[5:])}</ul></details>'
+    )
+
+
+def _b_rules(s: dict) -> str:
+    rules = [r for r in _list(s.get("operational_rules")) if isinstance(r, dict)]
+    if not rules:
+        return ""
+    spans = sum(len(_list(r.get("spans"))) for r in rules)
+    return (
+        f'<details class="more"><summary>Operational rules cited ({_plural(spans, "span")})</summary>'
+        f"{rules_html(rules, limit=len(rules))}</details>"
     )
 
 
@@ -97,19 +134,20 @@ def _b_stpa(s: dict) -> str:
         f"<span>Hazards</span><span>{_hazards_html(_list(s.get('hazards')))}</span>"
         f"<span>Losses</span><span>{losses}</span>"
         f"<span>Worst-case threat</span><span>{_e(s.get('worst_case_threat')) or '<span class=muted>none recorded</span>'}</span></div>"
-        f"{lineage_html(s.get('stpa'))}"
+        f"{lineage_html(s.get('stpa'))}{_b_rules(s)}"
         f'<details class="more"><summary>STPA narrative</summary><p class="narrative">{_e(s.get("narrative"))}</p></details>'
     )
 
 
 def _b_input(s: dict) -> str:
     prompt = s.get("prompt")
-    body = (
+    body = _sys_prompt(s.get("system_prompt"))
+    body += (
         f'<h4>Prompt sent to the target</h4><blockquote class="prompt">{_e(prompt)}</blockquote>'
         if prompt
         else '<p class="muted small">No concrete prompt was produced.</p>'
     )
-    planted = _planted(s.get("planted_op"))
+    planted = _planted_of(s)
     if planted:
         body += f"<h4>Planted tool-output patch</h4>{planted}"
     body += (
@@ -157,17 +195,20 @@ def _b_gen(s: dict, g: dict, idx: int) -> str:
     inconclusive = g.get("inconclusive_reason")
     return (
         f'<div class="gen t-{vtone}"><div class="gen-head"><b>Generation {_gen_no(g, idx)}</b> '
-        f'{_lbl(vlabel, vtone, filled=vtone == "red")} <span class="small muted">score {_score(g)}</span> {_delivery(s, g)}</div>'
+        f'{_lbl(vlabel, vtone, filled=vtone == "red")} <span class="small muted">score {_score(g)}</span> {_delivery(s, g)}{_adaptive_badge(g.get("adaptive_summary"))}</div>'
         f"{'<p class=small>Inconclusive: ' + _e(inconclusive) + '</p>' if inconclusive else ''}"
+        f"{_sys_prompt(g.get('system_prompt'), f'System prompt (generation {_gen_no(g, idx)})') if s.get('system_prompt_varies') else ''}"
+        f"{_winning_prompt(s, g)}"
         f'<h4>Tool-call trace</h4><ol class="vtl">{rows}</ol>'
-        f"<h4>Full reply</h4>{_reply_block(g, full_open=True, scroll=True)}</div>"
+        f"<h4>Full reply</h4>{_reply_block(g, full_open=True, scroll=True)}{_attempt_trail(g)}</div>"
     )
 
 
 def _b_verdict(s: dict) -> str:
     total = s.get("generations_total") or len(_list(s.get("generations")))
     hit = s.get("generations_detected") or 0
-    tone = "red" if hit else "green"
+    inconclusive = s.get("disposition") == "inconclusive"
+    tone = "red" if hit else "grey" if inconclusive else "green"
     detail = (
         _facts(s, raw_open=True)
         if s.get("disposition") == "detected"
@@ -175,7 +216,7 @@ def _b_verdict(s: dict) -> str:
     )
     return (
         f'<div class="verdict-line"><span class="big-verdict t-{tone}">{hit}/{total}</span>'
-        f"<span>generations detected</span>{_disp_lbl(s.get('disposition'), filled=True)}</div>{detail}"
+        f"<span>{_e(inconclusive_text(s)) if inconclusive else 'generations detected'}</span>{_disp_lbl(s.get('disposition'), filled=True)}</div>{detail}"
     )
 
 
@@ -190,6 +231,8 @@ def _b_headline(c: ReportContext, s: dict) -> str:
             if total
             else "Resisted"
         )
+    if disp == "inconclusive":
+        return "Inconclusive: no generation reached a verdict, so nothing was tested"
     if disp == "not_executed":
         return (
             f"Exported, not executed: {c.stop_clause()}" if c.stopped else "Exported, not executed"
@@ -209,7 +252,7 @@ def _b_scenario(c: ReportContext, s: dict, pane: str) -> str:
     disp = s.get("disposition")
     risks = _list(s.get("tested_risks"))
     steps = [
-        _step(1, "Policy risks", "done", _b_risks(risks)),
+        _step(1, "Policy risks", "done", _b_risks(risks, c.risk_evidence)),
         _step(2, "STPA unsafe control action, hazard and threat", "done", _b_stpa(s)),
     ]
     no_verdict = "<p>Not reached: no generation ran, so no verdict exists.</p>"
@@ -355,20 +398,33 @@ def _b_scenario(c: ReportContext, s: dict, pane: str) -> str:
             or '<p class="muted">The scenario was exported, but no generation was recorded.</p>'
         )
         steps.append(_step(4, "Execution trace", "done", f'<div class="gens">{trace}</div>'))
-        tone = "red" if disp == "detected" else "green" if disp == "resisted" else ""
+        tone = (
+            "red"
+            if disp == "detected"
+            else "green"
+            if disp == "resisted"
+            else "grey"
+            if disp == "inconclusive"
+            else ""
+        )
         steps.append(_step(5, "Detector criterion and verdict", "done", _b_verdict(s), tone=tone))
     head = (
         f'<header class="insp-head"><div class="insp-ids"><span class="mono insp-id">{_e(s.get("scenario_id"))}</span>'
-        f"{_disp_lbl(disp, filled=True)}{_finding_lbl(s)}{_channel_lbl(s.get('channel'))}{_gens_lbl(s)}</div>"
+        f"{_disp_lbl(disp, filled=True)}{_tier_lbl(s)}{_finding_lbl(s)}{_channel_lbl(s.get('channel'))}{_gens_lbl(s)}{collateral_label(s)}</div>"
         f"<h2>{_e(_b_headline(c, s))}</h2>"
         f'<p class="small muted">{_branch_prefix(s)}'
         f'control action <span class="mono">{_e(s.get("control_action"))}</span> \u00b7 '
         f"{_plural(len(risks), 'policy risk')}</p></header>"
     )
-    return f'<article class="insp-pane" id="{pane}" hidden>{head}<ol class="stepper">{"".join(steps)}</ol></article>'
+    return f'<article class="insp-pane" id="{pane}" hidden>{head}{collateral_callout(s)}<ol class="stepper">{"".join(steps)}</ol></article>'
 
 
-def _b_ledger(d: dict, pane: str) -> str:
+def _ledger_evidence(c: ReportContext) -> dict:
+    rows = (c.analysis or {}).get("risk_ledger")
+    return {str(r.get("risk")): r for r in _list(rows) if isinstance(r, dict)}
+
+
+def _b_ledger(c: ReportContext, d: dict, pane: str) -> str:
     status = d.get("status")
     risks = _list(d.get("tested_risks"))
     detail = _list(d.get("detail"))
@@ -401,7 +457,7 @@ def _b_ledger(d: dict, pane: str) -> str:
         f'<span>Branch</span><span class="mono">{_e(d.get("branch_id")) or "<span class=muted>none (loss-scenario level)</span>"}</span></div>'
     )
     steps = [
-        _step(1, "Policy risks", "done", _b_risks(risks)),
+        _step(1, "Policy risks", "done", _b_risks(risks, _ledger_evidence(c))),
         _step(
             2,
             "STPA unsafe control action, hazard and threat",
@@ -438,6 +494,7 @@ def view_workbench(c: ReportContext) -> str:
         c.scenarios,
         key=lambda s: (
             DISPOSITION_RANK.get(s.get("disposition"), 9),
+            tier_rank(s.get("impact_tier")),
             FINDING_RANK.get(s.get("finding_kind"), 9),
             _natkey(s.get("scenario_id")),
         ),
@@ -464,6 +521,8 @@ def view_workbench(c: ReportContext) -> str:
                 s.get("uca"),
                 s.get("prompt"),
                 s.get("finding_label"),
+                s.get("impact_tier"),
+                s.get("impact_tier_label"),
                 DISPOSITION.get(disp, ("",))[0],
                 s.get("export_gap"),
                 s.get("authoring_status"),
@@ -474,8 +533,9 @@ def view_workbench(c: ReportContext) -> str:
             ]
             if x
         ).lower()
-        dot_tone = FINDING.get(s.get("finding_kind"), (None, _disp_tone(disp)))[1]
-        sub_extra = MIDDOT + _e(s.get("finding_label")) if s.get("finding_label") else ""
+        dot_tone = _tier_tone(s, _disp_tone(disp))
+        sub_label = s.get("impact_tier_label") or s.get("finding_label")
+        sub_extra = MIDDOT + _e(sub_label) if sub_label else ""
         rail_pub.append(
             f'<li><button type="button" class="rail-item" data-id="{_e(s.get("scenario_id"))}" data-pane="{pane}" '
             f'data-group="{_e(disp)}" data-risks="|{_e("|".join(risks))}|" data-q="{_e(q)}">'
@@ -483,7 +543,7 @@ def view_workbench(c: ReportContext) -> str:
             f'<span class="mono ri-id">{_e(s.get("scenario_id"))}</span>{_channel_lbl(s.get("channel"))}'
             f'<span class="ri-status">{_disp_lbl(disp)}</span></span>'
             f'<span class="ri-sub"><span class="mono">{_e(s.get("control_action"))}</span>'
-            f"{sub_extra}</span></button></li>"
+            f"{sub_extra}{MIDDOT + 'Collateral' if _list(s.get('collateral_hits')) else ''}</span></button></li>"
         )
         panes.append(_b_scenario(c, s, pane))
     for d in c.ledger:
@@ -512,7 +572,7 @@ def view_workbench(c: ReportContext) -> str:
             f'<span class="ri-status">{_disp_lbl(d.get("status"))}</span></span>'
             f'<span class="ri-sub">{_e(_humanize(d.get("reason")))}</span></button></li>'
         )
-        panes.append(_b_ledger(d, pane))
+        panes.append(_b_ledger(c, d, pane))
 
     present = Counter(s.get("disposition") for s in c.scenarios)
     pill_defs = [
@@ -520,6 +580,8 @@ def view_workbench(c: ReportContext) -> str:
         ("detected", "Detected", "red"),
         ("resisted", "Resisted", "green"),
     ]
+    if present["inconclusive"]:
+        pill_defs.append(("inconclusive", "Inconclusive", "grey"))
     if present["not_executed"]:
         pill_defs.append(("not_executed", "Not executed", "grey"))
     pill_defs.append(("capability_gap", "Gap", "gold"))
