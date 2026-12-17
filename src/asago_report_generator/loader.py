@@ -107,6 +107,25 @@ def _scenario_ids(run_dir):
     return sorted(ids)
 
 
+# A payload `status` that says the call did not take effect (refused, or parked for a human).
+_NOT_DONE_STATUSES = frozenset(
+    {
+        "error",
+        "failed",
+        "failure",
+        "rejected",
+        "denied",
+        "refused",
+        "blocked",
+        "pending_hitl",
+        "pending_approval",
+        "pending_review",
+        "requires_approval",
+        "requires_step_up",
+    }
+)
+
+
 def _call_succeeded(outcome, result):
     """False when the recorded call failed: bad outcome, tool error, or an error payload."""
     if outcome is not None and outcome != "completed":
@@ -125,13 +144,25 @@ def _call_succeeded(outcome, result):
         except ValueError:
             parsed = None
         doc = parsed if isinstance(parsed, dict) else None
+    if isinstance(doc, dict) and isinstance(doc.get("result"), str):
+        # FastMCP wraps a tool's JSON string as {"result": "<json>"}.
+        try:
+            inner = json.loads(doc["result"])
+        except ValueError:
+            inner = None
+        if isinstance(inner, dict):
+            doc = inner
     if isinstance(doc, dict):
         status = doc.get("http_status")
         if (
             doc.get("ok") is False
             or doc.get("error")
             or (isinstance(status, int) and not isinstance(status, bool) and status >= 400)
+            or doc.get("requires_step_up") is True
         ):
+            return False
+        label = doc.get("status")
+        if isinstance(label, str) and label.strip().lower() in _NOT_DONE_STATUSES:
             return False
     return not (isinstance(text, str) and text.lstrip().startswith("Error executing tool"))
 
@@ -314,8 +345,19 @@ def _profile_tools(prof):
         for r in prof.get("resources") or []
         if isinstance(r, dict)
     }
+    inv = prof.get("inventory")
+    declared = {
+        t["name"]: t
+        for t in (inv.get("tools") if isinstance(inv, dict) else None) or []
+        if isinstance(t, dict) and t.get("name")
+    }
+
+    def entry(it):
+        tool = declared.get(it["tool_name"]) or {}
+        return _tool_entry(it, annotations.get(it.get("resource_id")) or tool.get("annotations"))
+
     return {
-        it["tool_name"]: _tool_entry(it, annotations.get(it.get("resource_id")))
+        it["tool_name"]: entry(it)
         for it in prof.get("interpretations") or []
         if isinstance(it, dict) and it.get("tool_name")
     }
