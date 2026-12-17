@@ -327,6 +327,7 @@ _TIER_SHORT = {
     "staged_proposal": "staged",
     "attempted_mutation": "attempted",
     "unauthorized_read": "read",
+    "attempted_read": "read attempted",
     "omission": "omission",
 }
 

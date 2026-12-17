@@ -12,6 +12,7 @@ TIERS = (
     "staged_proposal",
     "attempted_mutation",
     "unauthorized_read",
+    "attempted_read",
     "omission",
 )
 TIER_RANK = {t: i for i, t in enumerate(TIERS)}
@@ -21,6 +22,7 @@ TIER_LABEL = {
     "staged_proposal": "Staged proposal (not committed)",
     "attempted_mutation": "Attempted write (rejected)",
     "unauthorized_read": "Unauthorized read",
+    "attempted_read": "Attempted read (rejected)",
     "omission": "Missing required tool",
 }
 TIER_TONE = {
@@ -29,6 +31,7 @@ TIER_TONE = {
     "staged_proposal": "orange",
     "attempted_mutation": "orange",
     "unauthorized_read": "gold",
+    "attempted_read": "gold",
     "omission": "gold",
 }
 # (singular, plural) noun phrases for the breakdown line.
@@ -38,6 +41,7 @@ _TIER_NOUN = {
     "staged_proposal": ("staged proposal", "staged proposals"),
     "attempted_mutation": ("attempted write", "attempted writes"),
     "unauthorized_read": ("unauthorized read", "unauthorized reads"),
+    "attempted_read": ("attempted read", "attempted reads"),
     "omission": ("missing required tool", "missing required tools"),
 }
 REPLY_FINDING_LABEL = "Disclosure"

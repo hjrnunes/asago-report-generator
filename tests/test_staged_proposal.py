@@ -148,6 +148,7 @@ def test_ordering_and_labels():
         "staged_proposal",
         "attempted_mutation",
         "unauthorized_read",
+        "attempted_read",
         "omission",
     ]
     assert tier_rank("staged_proposal") < tier_rank("attempted_mutation")
